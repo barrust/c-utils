@@ -48,6 +48,25 @@ openmp: all
 sanitize: CCFLAGS += -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
 sanitize: test
 
+# Allocation-failure tests: each library is compiled with
+# tests/alloc_override.h force-included, so its malloc/calloc/realloc calls can
+# be made to fail on demand, then tests/alloc_<lib>_test.c sweeps its
+# operations under ASan/UBSan/LeakSanitizer. Builds and runs; any report or
+# failed check fails the target. (LeakSanitizer needs Linux.)
+ALLOC_LIBS=bitarray llist dllist queue stack permutations graph stringlib fileutils
+ALLOCFLAGS=-g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
+test-alloc:
+	@ echo "==> harness self-test"
+	@ $(CC) $(STD) $(ALLOCFLAGS) $(CCFLAGS) $(COMPFLAGS) -include $(TESTDIR)/alloc_override.h -c $(TESTDIR)/alloc_selftest_lib.c -o $(LIBDIR)/alloc-selftest.o
+	@ $(CC) $(STD) $(ALLOCFLAGS) $(CCFLAGS) $(COMPFLAGS) $(LIBDIR)/alloc-selftest.o $(TESTDIR)/alloc_fail.c $(TESTDIR)/alloc_selftest_test.c -lm -o $(CURDIR)/$(DISTDIR)/alloc_selftest
+	@ $(CURDIR)/$(DISTDIR)/alloc_selftest
+	@ for lib in $(ALLOC_LIBS); do \
+		echo "==> $$lib"; \
+		$(CC) $(STD) $(ALLOCFLAGS) $(CCFLAGS) $(COMPFLAGS) -include $(TESTDIR)/alloc_override.h -c $(SRCDIR)/$$lib.c -o $(LIBDIR)/alloc-$$lib.o || exit 1; \
+		$(CC) $(STD) $(ALLOCFLAGS) $(CCFLAGS) $(COMPFLAGS) $(LIBDIR)/alloc-$$lib.o $(TESTDIR)/alloc_fail.c $(TESTDIR)/alloc_$${lib}_test.c -lm -o $(CURDIR)/$(DISTDIR)/alloc_$$lib || exit 1; \
+		(cd $(TESTDIR) && $(CURDIR)/$(DISTDIR)/alloc_$$lib) || exit 1; \
+	done
+
 test: CCFLAGS += -coverage
 test: libraries
 	$(CC) $(STD) $(LIBDIR)/string-lib.o $(TESTDIR)/stringlib_test.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/strlib

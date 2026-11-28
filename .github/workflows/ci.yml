@@ -42,6 +42,29 @@ jobs:
       env:
         OMP_NUM_THREADS: 4
       run: make runtests
+    - name: Allocation-failure tests
+      env:
+        CCFLAGS: ${{ matrix.ccflags }}
+        OMP_NUM_THREADS: 4
+      run: make test-alloc CC=${{ matrix.compiler }}
+
+  # Coverage of the out-of-memory paths exercised by `make test-alloc`.
+  # Uploaded as a separate report (flag) from its own workspace so its gcov
+  # output can't overwrite the regular coverage; Codecov merges the two.
+  coverage-alloc:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Allocation-failure tests with coverage
+      env:
+        CCFLAGS: -coverage
+      run: make test-alloc CC=gcc
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v7
+      with:
+        token: ${{ secrets.CODECOV_TOKEN }}
+        flags: alloc-failures
+        verbose: true
 
   coverage:
       runs-on: ${{ matrix.os }}
