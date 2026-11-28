@@ -118,21 +118,25 @@ int fs_identify_path(const char* path) {
     if (path == NULL)
         return FS_NOT_VALID;
 
-    // Handle trailing path separators by creating a copy without them
-    char* clean_path = __clean_path(path);
-    if (clean_path == NULL)
-        return FS_NOT_VALID;
+    /* Handle trailing path separators by stat'ing a copy without them; only
+       allocate when there is one, so an ordinary path can't fail with ENOMEM */
+    char* clean_path = NULL;
+    size_t len = strlen(path);
+    if (len > 1 && path[len - 1] == FS_PATH_SEPARATOR) {
+        clean_path = __clean_path(path);
+        if (clean_path == NULL)
+            return FS_NOT_VALID;
+    }
 
     errno = 0;
     struct stat stats;
-    if (stat(clean_path, &stats) == -1) {
-        free(clean_path);
+    int res = stat(clean_path != NULL ? clean_path : path, &stats);
+    free(clean_path);
+    if (res == -1) {
         if (errno == ENOENT)
             return FS_NO_EXISTS;
         return FS_NOT_VALID;
     }
-
-    free(clean_path);
 
     if (S_ISDIR(stats.st_mode) != 0)
         return FS_DIRECTORY;
@@ -401,39 +405,38 @@ int fs_rmdir_alt(const char* path, bool recursive) {
         return __fs_rmdir(path);
 
     /* recursively go through and clean everything up... */
-    if (__fs_rmdir(path) == FS_NOT_EMPTY) {
-        int num_elms = 0;
-        char** paths = __fs_list_dir(path, &num_elms);
+    res = __fs_rmdir(path);
+    if (res != FS_NOT_EMPTY)
+        return res;  /* removed, or failed for a reason other than being non-empty */
 
-        int i;
-        for (i = 0; i < num_elms; ++i) {
-            char* tmp = fs_combine_filepath(path, paths[i]);
+    int num_elms = 0;
+    char** paths = __fs_list_dir(path, &num_elms);
+    if (paths == NULL)
+        return FS_FAILURE;
 
-            int type = fs_identify_path(tmp);
-            if (type == FS_FILE) {
-                fs_remove_file(tmp);
-            } else if (type == FS_DIRECTORY) {
-                int val = fs_rmdir_alt(tmp, recursive);
-                if (val == FS_FAILURE) {
-                    /* free the paths! */
-                    __free_double_array(paths, num_elms);
-                    free(tmp);
-                    return FS_FAILURE;
-                }
-            } else {
-                /* free the paths! */
-                __free_double_array(paths, num_elms);
-                free(tmp);
-                return FS_FAILURE;  /* something went wrong; a symlink or something else was encountered... */
-            }
-            free(tmp);
+    int i, status = FS_SUCCESS;
+    for (i = 0; i < num_elms && status == FS_SUCCESS; ++i) {
+        char* tmp = fs_combine_filepath(path, paths[i]);
+        if (tmp == NULL) {
+            status = FS_FAILURE;
+            break;
         }
 
-        /* free the paths! */
-        __free_double_array(paths, num_elms);
-        fs_rmdir(path);
+        int type = fs_identify_path(tmp);
+        if (type == FS_FILE)
+            status = fs_remove_file(tmp) == FS_SUCCESS ? FS_SUCCESS : FS_FAILURE;
+        else if (type == FS_DIRECTORY)
+            status = fs_rmdir_alt(tmp, recursive) == FS_SUCCESS ? FS_SUCCESS : FS_FAILURE;
+        else
+            status = FS_FAILURE;  /* something went wrong; a symlink or something else was encountered... */
+        free(tmp);
     }
-    return FS_SUCCESS;
+    __free_double_array(paths, num_elms);
+
+    if (status != FS_SUCCESS)
+        return FS_FAILURE;
+    /* only report success if the directory itself is gone */
+    return __fs_rmdir(path) == FS_SUCCESS ? FS_SUCCESS : FS_FAILURE;
 }
 
 char** fs_list_dir(const char* path, int* items) {
@@ -565,8 +568,13 @@ file_t f_init(const char* filepath) {
         return NULL;
     }
     int ex_pos = __str_find_reverse(f->filename, '.');
-    if (ex_pos != -1)
+    if (ex_pos != -1 && (size_t)ex_pos + 1 < strlen(f->filename)) {  /* "file." has no extension */
         f->extension = __str_extract_substring(f->filename, ex_pos + 1, strlen(f->filename));
+        if (f->extension == NULL) {
+            f_free(f);
+            return NULL;
+        }
+    }
 
     return f;
 }
@@ -926,6 +934,7 @@ static char** __fs_list_dir(const char* path, int* elms) {
     *elms = 0;
     if (paths == NULL)
         return NULL;
+    bool failed = false;  /* a listing is all or nothing */
 
 #if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
     WIN32_FIND_DATA findFileData;
@@ -944,14 +953,18 @@ static char** __fs_list_dir(const char* path, int* elms) {
             else if (item_len == 2 && strcmp(findFileData.cFileName, "..") == 0)
                 continue;
             char* name = __str_duplicate(findFileData.cFileName);
-            if (name == NULL)
+            if (name == NULL) {
+                failed = true;
                 break;
+            }
             paths[el_num++] = name;
 
             if (el_num == cur_size) {
                 char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
-                if (tmp == NULL)
-                    break;  /* return what we have so far */
+                if (tmp == NULL) {
+                    failed = true;
+                    break;
+                }
                 cur_size += growth_num;
                 paths = tmp;
             }
@@ -972,14 +985,18 @@ static char** __fs_list_dir(const char* path, int* elms) {
             else if (item_len == 2 && strcmp(dir->d_name, "..") == 0)
                 continue;
             char* name = __str_duplicate(dir->d_name);
-            if (name == NULL)
+            if (name == NULL) {
+                failed = true;
                 break;
+            }
             paths[el_num++] = name;
 
             if (el_num == cur_size) {
                 char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
-                if (tmp == NULL)
-                    break;  /* return what we have so far */
+                if (tmp == NULL) {
+                    failed = true;
+                    break;
+                }
                 cur_size += growth_num;
                 paths = tmp;
             }
@@ -987,6 +1004,11 @@ static char** __fs_list_dir(const char* path, int* elms) {
         closedir(d);
     }
 #endif
+
+    if (failed) {
+        __free_double_array(paths, el_num);
+        return NULL;
+    }
 
     /* shrink to fit; realloc to 0 bytes may free `paths` and return NULL */
     if (el_num > 0 && cur_size != el_num) {
