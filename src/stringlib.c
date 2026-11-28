@@ -319,7 +319,7 @@ int s_find_any_reverse(const char* s, const char* s2) {
         return -1;
 
     const char* res = NULL;
-    char* loc = strpbrk((char*)s, s2);
+    const char* loc = strpbrk(s, s2);
     if (loc == NULL)  /* quick exit */
         return -1;
 
