@@ -244,7 +244,7 @@ int s_find_str(const char* s, const char* sub) {
 
 
 char* s_strrstr(const char* s, const char* sub) {
-    if (s == NULL || sub == NULL)
+    if (s == NULL || sub == NULL || sub[0] == '\0')
         return NULL;
 
     int len = strlen(sub);
@@ -271,7 +271,7 @@ int s_find_str_reverse(const char* s, const char* sub) {
 
 
 int s_find_cnt_str(const char* s, const char* sub) {
-    if (s == NULL || sub == NULL)
+    if (s == NULL || sub == NULL || sub[0] == '\0')
         return 0;
 
     int res = 0;
@@ -286,7 +286,7 @@ int s_find_cnt_str(const char* s, const char* sub) {
 
 
 int s_find_alt_str(const char*s, const char* sub, int idx) {
-    if (s == NULL || sub == NULL)
+    if (s == NULL || sub == NULL || sub[0] == '\0')
         return -1;
 
     int i = 0;
@@ -432,10 +432,12 @@ char* s_extract_substring(const char* s, size_t start, size_t length) {
     size_t len = strlen(s);
     if (start >= len)
         return NULL;
-    if (start + length > len)
+    if (length > len - start)  /* written this way so it cannot overflow */
         return s_duplicate(s + start);
 
     char* ret = (char*)calloc(length + 1, sizeof(char));
+    if (ret == NULL)
+        return NULL;
     strncpy(ret, s + start, length);
     return ret;
 }
@@ -463,6 +465,8 @@ char** s_split_string_c(const char* s, const char c, int* num) {
 
     int max_size = s_find_cnt(s, c);
     char** results = (char**)calloc(max_size + 1, sizeof(char*));  /* will be cut down for empty lines... */
+    if (results == NULL)
+        return NULL;
 
     const char* loc = s;
     int cnt = 0;
@@ -481,6 +485,10 @@ char** s_split_string_c(const char* s, const char c, int* num) {
         results[cnt++] = s_duplicate(loc);
     *num = cnt;
 
+    /* realloc to 0 bytes may free `results` and return NULL; keep the
+       (always non-empty) original allocation instead */
+    if (cnt == 0)
+        return results;
     char** v = (char**)realloc(results, cnt * sizeof(char*));
     if (v == NULL)
         return results;
@@ -494,12 +502,15 @@ char** s_split_string_str(const char* s, const char* sub, int* num) {
 
     int max_size = s_find_cnt_str(s, sub);
     char** results = (char**)calloc(max_size + 1, sizeof(char*));  /* will be cut down for empty lines... */
+    if (results == NULL)
+        return NULL;
 
     int sub_len = strlen(sub);
 
     const char* loc = s;
     int cnt = 0;
-    int len = s_find_str(loc, sub);
+    /* an empty delimiter never splits (and would never advance `loc`) */
+    int len = sub_len == 0 ? -1 : s_find_str(loc, sub);
 
     while (len != -1) {
         if (len == 0) {
@@ -515,6 +526,10 @@ char** s_split_string_str(const char* s, const char* sub, int* num) {
         results[cnt++] = s_duplicate(loc);
     *num = cnt;
 
+    /* realloc to 0 bytes may free `results` and return NULL; keep the
+       (always non-empty) original allocation instead */
+    if (cnt == 0)
+        return results;
     char** v = (char**)realloc(results, cnt * sizeof(char*));
     if (v == NULL)
         return results;
@@ -534,6 +549,8 @@ char** s_split_string_any(const char* s, const char* s2, int* num) {
 
     int max_size = s_find_cnt_any(s, find);
     char** results = (char**)calloc(max_size + 1, sizeof(char*));
+    if (results == NULL)
+        return NULL;
     const char* loc = s;
     int cnt = 0;
     int len = s_find_any(loc, find);
@@ -551,6 +568,10 @@ char** s_split_string_any(const char* s, const char* s2, int* num) {
         results[cnt++] = s_duplicate(loc);
     *num = cnt;
 
+    /* realloc to 0 bytes may free `results` and return NULL; keep the
+       (always non-empty) original allocation instead */
+    if (cnt == 0)
+        return results;
     char** v = (char**)realloc(results, cnt * sizeof(char*));
     if (v == NULL)
         return results;

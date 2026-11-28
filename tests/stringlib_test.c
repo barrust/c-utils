@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stdlib.h>
 #include "../src/minunit.h"
 #include "../src/stringlib.h"
@@ -628,6 +629,55 @@ MU_TEST(test_s_single_space) {
 
 
 /*******************************************************************************
+*   Test edge cases
+*******************************************************************************/
+MU_TEST(test_empty_substring_does_not_hang) {
+    mu_assert_null(s_strrstr("abc", ""));
+    mu_assert_int_eq(-1, s_find_str_reverse("abc", ""));
+    mu_assert_int_eq(0, s_find_cnt_str("abc", ""));
+    mu_assert_int_eq(-1, s_find_alt_str("abc", "", 1));
+
+    int num;
+    char** res = s_split_string_str("a b c", "", &num);
+    mu_assert_int_eq(1, num);
+    mu_assert_string_eq("a b c", res[0]);
+    s_free_array_of_strings(res, num);
+}
+
+MU_TEST(test_extract_substring_huge_length) {
+    char* res = s_extract_substring("hello", 1, SIZE_MAX);
+    mu_assert_string_eq("ello", res);
+    free(res);
+    res = s_extract_substring("hello", 4, SIZE_MAX - 2);
+    mu_assert_string_eq("o", res);
+    free(res);
+}
+
+MU_TEST(test_split_no_tokens) {
+    int num = -1;
+    char** res = s_split_string_c("", ',', &num);
+    mu_assert_int_eq(0, num);
+    mu_assert_not_null(res);
+    s_free_array_of_strings(res, num);
+
+    res = s_split_string_c(",,,", ',', &num);
+    mu_assert_int_eq(0, num);
+    s_free_array_of_strings(res, num);
+
+    res = s_split_string_str("ababab", "ab", &num);
+    mu_assert_int_eq(0, num);
+    s_free_array_of_strings(res, num);
+
+    res = s_split_string_any(" \t\n ", NULL, &num);
+    mu_assert_int_eq(0, num);
+    s_free_array_of_strings(res, num);
+
+    res = s_split_lines("\n\n\r\n", &num);
+    mu_assert_int_eq(0, num);
+    s_free_array_of_strings(res, num);
+}
+
+/*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
 MU_TEST_SUITE(test_suite) {
@@ -708,6 +758,11 @@ MU_TEST_SUITE(test_suite) {
 
     /* single space */
     MU_RUN_TEST(test_s_single_space);
+
+    /* edge cases */
+    MU_RUN_TEST(test_empty_substring_does_not_hang);
+    MU_RUN_TEST(test_extract_substring_huge_length);
+    MU_RUN_TEST(test_split_no_tokens);
 }
 
 

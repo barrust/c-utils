@@ -74,13 +74,15 @@ int s_find(const char* s, const char c);
 int s_find_reverse(const char* s, const char c);
 
 /*  Find the last instance of the substring `sub` in s; returns NULL if not found
+    or if `sub` is empty
     NOTE: This is needed since strrstr (strstr reverse) is not guaranteed to exist */
 char* s_strrstr(const char* s, const char* sub);
 
 /*  Find and return the index of the substring `sub` in s; if not found, returns -1 */
 int s_find_str(const char* s, const char* sub);
 
-/*  Find and return the last index of the substring `sub` in s; return -1 if not found */
+/*  Find and return the last index of the substring `sub` in s; return -1 if not
+    found or if `sub` is empty */
 int s_find_str_reverse(const char* s, const char* sub);
 
 /*  Find and return the index of any of the characters in s2; retirm -1 of not found */
@@ -114,13 +116,16 @@ char* s_extract_substring_str(const char* s, const char* sub, size_t length);
 /*  Extract a substring, starting at the first position of char c */
 char* s_extract_substring_c(const char* s, const char c, size_t length);
 
-/*  Extract a substring of size lenght starting at start */
+/*  Extract a substring of size lenght starting at start; if fewer than `length`
+    characters remain, the rest of the string is returned (so SIZE_MAX means
+    "to the end") */
 char* s_extract_substring(const char* s, size_t start, size_t length);
 
 /*  Split the provided string by the delimiter `c`; does not keep empty strings */
 char** s_split_string_c(const char* s, const char c, int* num);
 
-/*  Split the provided string by the delimiter `sub`; does not keep empty strings */
+/*  Split the provided string by the delimiter `sub`; does not keep empty strings
+    NOTE: An empty `sub` does not split; the whole string is returned */
 char** s_split_string_str(const char* s, const char* sub, int* num);
 
 /*  Split the provided string by any of the delimeters in s2; does not keep any empty strings */
@@ -134,13 +139,15 @@ char* s_single_space(char* s);
 
 /*  Count the number of occurances of the delimiter;
     NOTE: This will be >= the size of the split out strings due to the split
-          strings functions not keeping blank lines; i.e., \n\n */
+          strings functions not keeping blank lines; i.e., \n\n
+    NOTE: An empty `sub` never matches (s_find_cnt_str returns 0) */
 int s_find_cnt(const char* s, const char c);
 int s_find_cnt_str(const char* s, const char* sub);
 int s_find_cnt_any(const char* s, const char* s2);
 
 /*  Find the index of the `idx` delimiter; returns -1 if not found
-    NOTE: idx is 1 based (i.e., use 1 for the first instance, 2 for the second) */
+    NOTE: idx is 1 based (i.e., use 1 for the first instance, 2 for the second)
+    NOTE: An empty `sub` never matches (s_find_alt_str returns -1) */
 int s_find_alt(const char*s, const char c, int idx);
 int s_find_alt_str(const char*s, const char* sub, int idx);
 int s_find_alt_any(const char*s, const char* s2, int idx);
