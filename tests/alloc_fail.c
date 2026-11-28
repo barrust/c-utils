@@ -3,7 +3,12 @@
 ***  NOTE: this file must NOT be compiled with alloc_override.h, it calls the
 ***        real allocator.
 *******************************************************************************/
+#include <errno.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "alloc_fail.h"
 
 /* atomics so the OpenMP builds of the library can be tested too */
@@ -45,6 +50,59 @@ void* cu_test_calloc(size_t num, size_t size) {
 void* cu_test_realloc(void* ptr, size_t size) {
     /* on failure realloc leaves `ptr` untouched, which is what we model */
     return __should_fail() ? NULL : realloc(ptr, size);
+}
+
+/* the rest are built on the three above so each makes exactly one counted
+   allocation, and don't depend on the platform providing them */
+void* cu_test_reallocarray(void* ptr, size_t num, size_t size) {
+    if (size != 0 && num > SIZE_MAX / size) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    return cu_test_realloc(ptr, num * size);
+}
+
+char* cu_test_strdup(const char* s) {
+    size_t len = strlen(s) + 1;
+    char* res = (char*)cu_test_malloc(len);
+    if (res != NULL)
+        memcpy(res, s, len);
+    return res;
+}
+
+char* cu_test_strndup(const char* s, size_t n) {
+    size_t len = 0;
+    while (len < n && s[len] != '\0')
+        ++len;
+    char* res = (char*)cu_test_malloc(len + 1);
+    if (res != NULL) {
+        memcpy(res, s, len);
+        res[len] = '\0';
+    }
+    return res;
+}
+
+int cu_test_vasprintf(char** out, const char* fmt, va_list args) {
+    va_list copy;
+    va_copy(copy, args);
+    int len = vsnprintf(NULL, 0, fmt, copy);
+    va_end(copy);
+    if (len < 0)
+        return -1;
+    char* buf = (char*)cu_test_malloc((size_t)len + 1);
+    if (buf == NULL)
+        return -1;  /* *out is left unchanged */
+    vsnprintf(buf, (size_t)len + 1, fmt, args);
+    *out = buf;
+    return len;
+}
+
+int cu_test_asprintf(char** out, const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int res = cu_test_vasprintf(out, fmt, args);
+    va_end(args);
+    return res;
 }
 
 void cu_alloc_fail_at(long n, int mode) {

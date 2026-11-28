@@ -15,16 +15,23 @@
 #ifndef BARRUST_ALLOC_FAIL_H__
 #define BARRUST_ALLOC_FAIL_H__
 
+#include <stdarg.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Allocation wrappers used by the library code under test */
+/*  Allocation wrappers used by the library code under test (see
+    alloc_override.h). Each one makes exactly one counted allocation. */
 void* cu_test_malloc(size_t size);
 void* cu_test_calloc(size_t num, size_t size);
 void* cu_test_realloc(void* ptr, size_t size);
+void* cu_test_reallocarray(void* ptr, size_t num, size_t size);
+char* cu_test_strdup(const char* s);
+char* cu_test_strndup(const char* s, size_t n);
+int   cu_test_asprintf(char** out, const char* fmt, ...);
+int   cu_test_vasprintf(char** out, const char* fmt, va_list args);
 
 /* How the armed allocation fails */
 #define CU_ALLOC_FAIL_ONCE  0  /* only the Nth allocation fails; later ones succeed */

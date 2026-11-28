@@ -56,6 +56,10 @@ sanitize: test
 ALLOC_LIBS=bitarray llist dllist queue stack permutations graph stringlib fileutils
 ALLOCFLAGS=-g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
 test-alloc:
+	@ echo "==> harness self-test"
+	@ $(CC) $(STD) $(ALLOCFLAGS) $(CCFLAGS) $(COMPFLAGS) -include $(TESTDIR)/alloc_override.h -c $(TESTDIR)/alloc_selftest_lib.c -o $(LIBDIR)/alloc-selftest.o
+	@ $(CC) $(STD) $(ALLOCFLAGS) $(CCFLAGS) $(COMPFLAGS) $(LIBDIR)/alloc-selftest.o $(TESTDIR)/alloc_fail.c $(TESTDIR)/alloc_selftest_test.c -lm -o $(CURDIR)/$(DISTDIR)/alloc_selftest
+	@ $(CURDIR)/$(DISTDIR)/alloc_selftest
 	@ for lib in $(ALLOC_LIBS); do \
 		echo "==> $$lib"; \
 		$(CC) $(STD) $(ALLOCFLAGS) $(CCFLAGS) $(COMPFLAGS) -include $(TESTDIR)/alloc_override.h -c $(SRCDIR)/$$lib.c -o $(LIBDIR)/alloc-$$lib.o || exit 1; \

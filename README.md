@@ -39,7 +39,7 @@ To run the unit-test suite, simply compile the test files using the provided `Ma
 
 To check for memory errors and undefined behavior, build the tests with AddressSanitizer and UndefinedBehaviorSanitizer using `make sanitize` and then run `make runtests`; any sanitizer report fails the run.
 
-To check how each library handles running out of memory, use `make test-alloc`. It rebuilds each library so its `malloc`/`calloc`/`realloc` calls can be made to fail on demand, then runs every operation in `tests/alloc_*_test.c` once per allocation it makes, failing a different one each time, under the sanitizers. A crash, leak, or inconsistent result on any of those paths fails the run. Leak detection requires Linux.
+To check how each library handles running out of memory, use `make test-alloc`. It rebuilds each library so its `malloc`/`calloc`/`realloc` calls can be made to fail on demand, then runs every operation in `tests/alloc_*_test.c` once per allocation it makes, failing a different one each time, under the sanitizers. A crash, leak, or inconsistent result on any of those paths fails the run. `strdup`, `strndup`, `reallocarray`, `asprintf` and `vasprintf` are intercepted too; using an allocator that can't be intercepted portably (e.g. `aligned_alloc`) fails the build. Allocations made inside the C library itself (e.g. by `realpath` or `fopen`) are not intercepted. Leak detection requires Linux.
 
 To build and run the Windows tests from macOS or Linux, use `make docker-windows` (requires Docker). It cross-compiles with MinGW-w64 and runs the tests under Wine; use `make docker-windows TESTS="fileutils graph"` to run a subset. Wine is close to, but not the same as, real Windows (e.g., symlink and permission behavior differ).
 

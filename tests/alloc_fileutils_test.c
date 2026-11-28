@@ -124,6 +124,59 @@ static int op_file(void* p) {
     return bad;
 }
 
+/* a directory with more entries than __fs_list_dir's initial capacity (10),
+   so listing it has to grow the array */
+#define MANY_ENTRIES 25
+
+static void setup_many(void* p) {
+    fs_ctx* c = (fs_ctx*)p;
+    c->scratch = fs_resolve_path(SEP_STR("tmp", "alloc-many"));
+    fs_rmdir_alt(c->scratch, true);
+    fs_mkdir(c->scratch, false);
+    char name[32];
+    int i;
+    for (i = 0; i < MANY_ENTRIES; ++i) {
+        snprintf(name, sizeof(name), "f%02d.txt", i);
+        char* file = fs_combine_filepath(c->scratch, name);
+        fs_touch(file);
+        free(file);
+    }
+}
+
+static int __many_listing_ok(char** items, int num) {
+    if (num != MANY_ENTRIES)
+        return 0;
+    char name[32];
+    int i;
+    for (i = 0; i < MANY_ENTRIES; ++i) {
+        snprintf(name, sizeof(name), "f%02d.txt", i);
+        if (strcmp(items[i], name) != 0)
+            return 0;
+    }
+    return 1;
+}
+
+static int op_list_many(void* p) {
+    fs_ctx* c = (fs_ctx*)p;
+    int items = -1, bad = 0, i;
+    char** res = fs_list_dir(c->scratch, &items);
+    if (res == NULL) {
+        bad |= items != 0;
+    } else {
+        bad |= !__many_listing_ok(res, items);
+        for (i = 0; i < items; ++i)
+            free(res[i]);
+        free(res);
+    }
+
+    dir_t d = d_init(c->scratch);
+    if (d != NULL) {
+        bad |= d_num_items(d) != 0 && !(__many_listing_ok(d_list_dir(d), d_num_items(d)) && d_num_files(d) == MANY_ENTRIES);
+        d_free(d);
+    }
+    return bad;
+}
+
 static int __dir_listing_ok(dir_t d) {
     return d_num_items(d) == 3 && d_num_dirs(d) == 1 && d_num_files(d) == 2 &&
            strcmp(d_dirs(d)[0], "lvl2") == 0 && strcmp(d_files(d)[1], "test.txt") == 0;
@@ -211,6 +264,11 @@ MU_TEST(test_dir) {
     mu_assert_alloc_sweep(NULL, op_dir, NULL, NULL);
 }
 
+MU_TEST(test_list_many) {
+    fs_ctx c = {NULL, NULL, NULL};
+    mu_assert_alloc_sweep(setup_many, op_list_many, teardown_ctx, &c);
+}
+
 MU_TEST(test_mkdir_recursive) {
     fs_ctx c = {NULL, NULL, NULL};
     mu_assert_alloc_sweep(setup_mkdir, op_mkdir_recursive, teardown_ctx, &c);
@@ -230,6 +288,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_list_dir);
     MU_RUN_TEST(test_file);
     MU_RUN_TEST(test_dir);
+    MU_RUN_TEST(test_list_many);
     MU_RUN_TEST(test_mkdir_recursive);
     MU_RUN_TEST(test_rmdir_recursive);
 }

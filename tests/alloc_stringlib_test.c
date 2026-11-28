@@ -76,6 +76,19 @@ static int op_append_alt(void* p) {
     return res != c->s || strcmp(c->s, "foobar") != 0;
 }
 
+/* appending to a NULL string allocates a new one (s_append_alt's calloc path) */
+static int op_append_to_null(void* p) {
+    (void)p;
+    char* s = NULL;
+    char* res = s_append_alt(&s, "bar");
+    if (res == NULL)
+        return s != NULL;  /* nothing was allocated */
+    int bad = res != s || strcmp(s, "bar") != 0;
+    free(s);
+    bad |= __null_or_eq(s_append(NULL, "baz"), "baz");
+    return bad;
+}
+
 /* comparing cannot report an error, so it must always give the right answer */
 static int op_cmp_case_insensitive(void* p) {
     (void)p;
@@ -143,6 +156,10 @@ MU_TEST(test_append_alt) {
     mu_assert_alloc_sweep(setup_foo, op_append_alt, teardown_str, &c);
 }
 
+MU_TEST(test_append_to_null) {
+    mu_assert_alloc_sweep(NULL, op_append_to_null, NULL, NULL);
+}
+
 MU_TEST(test_cmp_case_insensitive) {
     /* it is fine for the compare not to allocate at all, so don't use
        mu_assert_alloc_sweep (which requires at least one allocation) */
@@ -162,6 +179,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_extract_substring);
     MU_RUN_TEST(test_append);
     MU_RUN_TEST(test_append_alt);
+    MU_RUN_TEST(test_append_to_null);
     MU_RUN_TEST(test_cmp_case_insensitive);
     MU_RUN_TEST(test_split);
 }
