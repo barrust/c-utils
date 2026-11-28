@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include "../src/minunit.h"
 #include "../src/stack.h"
+#include "../src/llist.h"  /* must be usable alongside stack.h */
 
 stack_list_t stk;
 
@@ -89,6 +90,19 @@ MU_TEST(test_stack_free) {
 }
 
 /*******************************************************************************
+*   Test that stack.h can be used alongside llist.h
+*******************************************************************************/
+MU_TEST(test_coexists_with_llist) {
+    /* stack.h and llist.h used to share `struct __linked_list`, which made
+       stack_list_t and llist_t the same type */
+    int a = 1, b = 2;
+    stack_node sn = {&a, NULL};
+    ll_node ln = {&b, NULL};
+    mu_assert_int_eq(1, *(int*)sn.data);
+    mu_assert_int_eq(2, *(int*)ln.data);
+}
+
+/*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
 MU_TEST_SUITE(test_suite) {
@@ -98,6 +112,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_simple_pushes);
     MU_RUN_TEST(test_simple_pops);
     MU_RUN_TEST(test_stack_free);
+    MU_RUN_TEST(test_coexists_with_llist);
 }
 
 

@@ -25,8 +25,8 @@ extern "C" {
 #endif
 
 
-typedef struct __linked_list stack;
-typedef struct __linked_list *stack_list_t;
+typedef struct __stack_list stack;
+typedef struct __stack_list *stack_list_t;
 
 
 #define STACK_SUCCESS           0
