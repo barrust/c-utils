@@ -43,6 +43,11 @@ debug: all
 openmp: CCFLAGS += -fopenmp
 openmp: all
 
+# build the tests with AddressSanitizer + UndefinedBehaviorSanitizer; any
+# sanitizer report makes the test binary exit non-zero (use `make runtests`)
+sanitize: CCFLAGS += -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
+sanitize: test
+
 test: CCFLAGS += -coverage
 test: libraries
 	$(CC) $(STD) $(LIBDIR)/string-lib.o $(TESTDIR)/stringlib_test.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/strlib
@@ -68,6 +73,19 @@ examples: libraries
 	$(CC) $(STD) $(LIBDIR)/stack-lib.o $(EXAMPLEDIR)/stack_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_stack
 	$(CC) $(STD) $(LIBDIR)/graph-lib.o $(EXAMPLEDIR)/graph_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_graph
 	$(CC) $(STD) $(LIBDIR)/permutations-lib.o $(EXAMPLEDIR)/permutations_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_permutations
+
+# Build (with optimizations) and run the benchmarks in ./benchmarks
+BENCHDIR=benchmarks
+BENCHFLAGS=-O2
+bench:
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/stringlib_bench.c $(SRCDIR)/stringlib.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_stringlib
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/lists_bench.c $(SRCDIR)/llist.c $(SRCDIR)/dllist.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_lists
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/queue_stack_bench.c $(SRCDIR)/queue.c $(SRCDIR)/stack.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_queue_stack
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/bitarray_bench.c $(SRCDIR)/bitarray.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_bitarray
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/graph_bench.c $(SRCDIR)/graph.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_graph
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/permutations_bench.c $(SRCDIR)/permutations.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_permutations
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/fileutils_bench.c $(SRCDIR)/fileutils.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_fileutils
+	@ for b in stringlib lists queue_stack bitarray graph permutations fileutils; do $(CURDIR)/$(DISTDIR)/bench_$$b || exit 1; done
 
 runtests:
 	@ if [ -f "$(CURDIR)/$(DISTDIR)/fileutils" ]; then $(CURDIR)/$(DISTDIR)/fileutils; fi
@@ -121,6 +139,13 @@ windows-examples: windows-libraries
 	$(CC) $(STD) -D_WIN32 $(LIBDIR)/stack-lib.o $(EXAMPLEDIR)/stack_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_stack.exe
 	$(CC) $(STD) -D_WIN32 $(LIBDIR)/graph-lib.o $(EXAMPLEDIR)/graph_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_graph.exe
 	$(CC) $(STD) -D_WIN32 $(LIBDIR)/permutations-lib.o $(EXAMPLEDIR)/permutations_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_permutations.exe
+
+# Build and run the Windows tests under Wine in Docker (works from macOS/Linux).
+# Pass TESTS="fileutils graph" to run a subset.
+DOCKER_WINDOWS_IMAGE=c-utils-windows
+docker-windows:
+	docker build --platform linux/amd64 -t $(DOCKER_WINDOWS_IMAGE) docker/windows
+	docker run --rm --platform linux/amd64 -v "$(CURDIR)":/src:ro $(DOCKER_WINDOWS_IMAGE) $(TESTS)
 
 windows-runtests:
 	@ if [ -f "$(CURDIR)/$(DISTDIR)/fileutils.exe" ]; then $(CURDIR)/$(DISTDIR)/fileutils.exe; fi

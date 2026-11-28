@@ -55,9 +55,9 @@ typedef struct __edge_node{
 
 /* private functions */
 static void __traverse_depth_first(graph_t g, unsigned int* res, char* bitarray, unsigned int* size);
-static void __graph_vertices_grow(graph_t g, unsigned int id);
-static void __graph_edges_grow(graph_t g, unsigned int id);
-static void __vertex_edges_grow(vertex_t v_src, unsigned int outs);
+static bool __graph_vertices_grow(graph_t g, unsigned int id);
+static bool __graph_edges_grow(graph_t g, unsigned int id);
+static bool __vertex_edges_grow(vertex_t v_src, unsigned int outs);
 
 /*******************************************************************************
 *   Graph Properties / Functions
@@ -80,6 +80,12 @@ graph_t g_init_alt(unsigned int size) {
 
     g->verts = (vertex_t*)calloc(g->_max_verts, sizeof(vertex_t));
     g->edges = (edge_t*)calloc(g->_max_edges, sizeof(edge_t));
+    if ((g->verts == NULL || g->edges == NULL) && size > 0) {
+        free(g->verts);
+        free(g->edges);
+        free(g);
+        return NULL;
+    }
 
     unsigned int i;
     for (i = 0; i < g->_max_edges; ++i) {
@@ -137,13 +143,13 @@ unsigned int g_vertices_inserted(graph_t g) {
 }
 
 vertex_t g_vertex_get(graph_t g, unsigned int id) {
-    if (id > g->_prev_vert_id)
+    if (id >= g->_prev_vert_id || id >= g->_max_verts)
         return NULL;
     return g->verts[id];
 }
 
 edge_t g_edge_get(graph_t g, unsigned int id) {
-    if (id > g->_prev_edge_id)
+    if (id >= g->_prev_edge_id || id >= g->_max_edges)
         return NULL;
     return g->edges[id];
 }
@@ -156,19 +162,15 @@ vertex_t g_vertex_add(graph_t g, void* metadata) {
 vertex_t g_vertex_add_alt(graph_t g, unsigned int id, void* metadata) {
     /* check if mixed adding by id and add and clobbered the other */
     if (id >= g->_max_verts) {
+        bool grew = false;
         CRITICAL
         {
-            __graph_vertices_grow(g, id);
+            grew = __graph_vertices_grow(g, id);
         }
+        if (!grew)
+            return NULL;
     } else if (/*id < g->_max_verts &&*/ g->verts[id] != NULL) {
         return NULL;
-    }
-
-    CRITICAL
-    {
-        if (id > g->_prev_vert_id) {
-            g->_prev_vert_id = id + 1;
-        }
     }
 
     vertex_t v = (vertex_t)calloc(1, sizeof(Vertex));
@@ -179,6 +181,17 @@ vertex_t g_vertex_add_alt(graph_t g, unsigned int id, void* metadata) {
     v->metadata = metadata;
     v->_max_edges = 16;  /* some starting point */
     v->edges = (edge_t*)calloc(v->_max_edges, sizeof(edge_t));
+    if (v->edges == NULL) {
+        free(v);
+        return NULL;
+    }
+
+    CRITICAL
+    {
+        if (id >= g->_prev_vert_id) {
+            g->_prev_vert_id = id + 1;
+        }
+    }
     v->num_edges_out = 0;
     v->num_edges_in = 0;
     g->verts[id] = v;
@@ -191,13 +204,13 @@ vertex_t g_vertex_remove(graph_t g, unsigned int id) {
 }
 
 vertex_t g_vertex_remove_alt(graph_t g, unsigned int id, bool free_edge_metadata) {
-    if (id > g->_prev_vert_id || g->verts[id] == NULL)
+    vertex_t v = g_vertex_get(g, id);
+    if (v == NULL)
         return NULL;
-    vertex_t v = g->verts[id];
 
     /* need to find all the edges that include this vertex and remove them */
     unsigned int i;
-    for (i = 0; i <= g->_prev_edge_id; ++i) {
+    for (i = 0; i < g->_prev_edge_id && i < g->_max_edges; ++i) {
         edge_t e = g->edges[i];
         if (e == NULL)
             continue;
@@ -217,7 +230,7 @@ vertex_t g_vertex_remove_alt(graph_t g, unsigned int id, bool free_edge_metadata
 edge_t g_edge_add(graph_t g, unsigned int src, unsigned int dest, void* metadata) {
     /*  some tests to make sure src and dest are valid;
         need to make sure they are still present too */
-    if (src > g->_prev_vert_id || dest > g->_prev_vert_id || g->verts[src] == NULL || g->verts[dest] == NULL)
+    if (g_vertex_get(g, src) == NULL || g_vertex_get(g, dest) == NULL)
         return NULL;
 
     edge_t e = (edge_t)calloc(1, sizeof(Edge));
@@ -226,9 +239,14 @@ edge_t g_edge_add(graph_t g, unsigned int src, unsigned int dest, void* metadata
 
     unsigned int id = ATOMIC_FETCH_ADD(g->_prev_edge_id);
     if (id >= g->_max_edges) {
+        bool grew = false;
         CRITICAL_EDGE
         {
-            __graph_edges_grow(g, id);
+            grew = __graph_edges_grow(g, id);
+        }
+        if (!grew) {
+            free(e);
+            return NULL;
         }
     }
     e->id = id;
@@ -240,9 +258,15 @@ edge_t g_edge_add(graph_t g, unsigned int src, unsigned int dest, void* metadata
     vertex_t v_src = g->verts[src];
     unsigned int outs = ATOMIC_FETCH_ADD(v_src->num_edges_out);
     if (outs >= v_src->_max_edges) {
+        bool grew = false;
         CRITICAL_EDGE
         {
-            __vertex_edges_grow(v_src, outs);
+            grew = __vertex_edges_grow(v_src, outs);
+        }
+        if (!grew) {
+            ATOMIC_SUB_FETCH(v_src->num_edges_out);
+            free(e);
+            return NULL;
         }
     }
 
@@ -255,9 +279,9 @@ edge_t g_edge_add(graph_t g, unsigned int src, unsigned int dest, void* metadata
 }
 
 edge_t g_edge_remove(graph_t g, unsigned int id) {
-    if (id > g->_prev_edge_id || g->edges[id] == NULL)
+    edge_t e = g_edge_get(g, id);
+    if (e == NULL)
         return NULL;
-    edge_t e = g->edges[id];
     g->edges[id] = NULL;
     ATOMIC_SUB_FETCH(g->num_edges);
 
@@ -380,6 +404,11 @@ unsigned int* g_breadth_first_traverse(graph_t g, vertex_t v, unsigned int* size
     unsigned int* ret = (unsigned int*)calloc(g_num_vertices(g), sizeof(unsigned int));
     /* we will use a bitarray to track which vertices have been visited */
     char* bitarray = (char*)calloc(CEILING(g_vertices_inserted(g), 8), sizeof(char));
+    if (ret == NULL || bitarray == NULL) {
+        free(ret);
+        free(bitarray);
+        return NULL;
+    }
     unsigned int id = g_vertex_id(v);
     SET_BIT(bitarray, id);
 
@@ -410,6 +439,11 @@ unsigned int* g_depth_first_traverse(graph_t g, vertex_t v, unsigned int* size) 
     *size = 0;
     unsigned int* ret = (unsigned int*)calloc(g_num_vertices(g), sizeof(unsigned int));
     char* bitarray = (char*)calloc(CEILING(g_vertices_inserted(g), 8), sizeof(char));
+    if (ret == NULL || bitarray == NULL) {
+        free(ret);
+        free(bitarray);
+        return NULL;
+    }
     unsigned int id = g_vertex_id(v);
     SET_BIT(bitarray, id);
     ret[0] = id;
@@ -436,21 +470,23 @@ static void __traverse_depth_first(graph_t g, unsigned int* res, char* bitarray,
     }
 }
 
-static void __graph_vertices_grow(graph_t g, unsigned int id) {
+static bool __graph_vertices_grow(graph_t g, unsigned int id) {
     /*  in parallel code, the work may have been done by another thread, so
         it should be checked one more time */
     if (id < g->_max_verts)
-        return;
+        return true;
 
     /*  need to expand the verts!
         NOTE: ensure that we are growing enough to capture idx and
         not just double... */
-    unsigned int new_num_verts = g->_max_verts * 2;
-    while (new_num_verts < id) {
+    unsigned int new_num_verts = g->_max_verts == 0 ? 1 : g->_max_verts * 2;
+    while (new_num_verts <= id) {
         new_num_verts *= 2;
     }
 
     vertex_t* tmp = (vertex_t*)realloc(g->verts, new_num_verts * sizeof(vertex_t));
+    if (tmp == NULL)
+        return false;
     g->verts = tmp;
 
     /* ensure everything in the new memory space is NULL if not used */
@@ -459,37 +495,51 @@ static void __graph_vertices_grow(graph_t g, unsigned int id) {
         g->verts[i] = NULL;
     }
     g->_max_verts = new_num_verts;
+    return true;
 }
 
-static void __graph_edges_grow(graph_t g, unsigned int id) {
+static bool __graph_edges_grow(graph_t g, unsigned int id) {
     /*  in parallel code, the work may have been done by another thread, so
         it should be checked one more time */
     if (id < g->_max_edges)
-        return;
+        return true;
 
     /* need to expand the edges! */
-    unsigned int new_num_edges = g->_max_edges * 2; /* double */
+    unsigned int new_num_edges = g->_max_edges == 0 ? 1 : g->_max_edges * 2; /* double */
+    while (new_num_edges <= id) {
+        new_num_edges *= 2;
+    }
+
     edge_t* tmp = (edge_t*)realloc(g->edges, new_num_edges * sizeof(edge_t));
+    if (tmp == NULL)
+        return false;
     g->edges = tmp;
 
     /* ensure everything in the new memory space is NULL if not used */
     unsigned int i;
-    for (i = g->_prev_edge_id - 1; i < new_num_edges; ++i) {
+    for (i = g->_max_edges; i < new_num_edges; ++i) {
         g->edges[i] = NULL;
     }
     g->_max_edges = new_num_edges;
+    return true;
 }
 
-static void __vertex_edges_grow(vertex_t v_src, unsigned int outs) {
+static bool __vertex_edges_grow(vertex_t v_src, unsigned int outs) {
     if (outs < v_src->_max_edges)
-        return;
+        return true;
 
-    unsigned int new_num_edges = v_src->_max_edges * 2;  /* double */
+    unsigned int new_num_edges = v_src->_max_edges == 0 ? 1 : v_src->_max_edges * 2;  /* double */
+    while (new_num_edges <= outs) {
+        new_num_edges *= 2;
+    }
+
     edge_t* tmp = (edge_t*)realloc(v_src->edges, new_num_edges * sizeof(edge_t));
+    if (tmp == NULL)
+        return false;
     unsigned int i;
-    for (i = outs; i < new_num_edges; ++i)
+    for (i = v_src->_max_edges; i < new_num_edges; ++i)
         tmp[i] = NULL;
     v_src->_max_edges = new_num_edges;
     v_src->edges = tmp;
-    tmp = NULL;
+    return true;
 }

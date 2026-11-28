@@ -63,7 +63,7 @@ static int remove_symlink_windows(const char* path) {
 void test_setup(void) {
     char* curr_dir = fs_resolve_path("./");
     int len = strlen(curr_dir);
-    if (strncmp(&curr_dir[len - 5], "tests", 5) != 0) {
+    if (len < 5 || strncmp(&curr_dir[len - 5], "tests", 5) != 0) {
         char* tmp = __str_snprintf("%s%c%s", curr_dir, FS_PATH_SEPARATOR, "tests");
         free(curr_dir);
         curr_dir = tmp;
@@ -290,6 +290,7 @@ MU_TEST(test_retouch) {
     mu_assert_int_eq(FS_FILE, fs_identify_path(filepath));
     mu_assert_int_eq(FS_SUCCESS, fs_touch(filepath));
     fs_remove_file(filepath);
+    free(filepath);
 }
 
 MU_TEST(test_touch_fail) {
@@ -534,8 +535,12 @@ MU_TEST(test_combine_filepath) {
     mu_assert_string_eq("./test", tmp);
     fs_combine_filepath_alt(NULL, "./t", tmp);
     mu_assert_string_eq("./t", tmp);
-    fs_combine_filepath_alt(__str_snprintf("./test%ca%c", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR), "foo.txt", tmp);
-    mu_assert_string_eq(__str_snprintf("./test%ca%cfoo.txt", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR), tmp);
+    char* path = __str_snprintf("./test%ca%c", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    char* expected = __str_snprintf("./test%ca%cfoo.txt", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    fs_combine_filepath_alt(path, "foo.txt", tmp);
+    mu_assert_string_eq(expected, tmp);
+    free(path);
+    free(expected);
 }
 
 /***************************************************************************
@@ -669,12 +674,16 @@ void cleanup_test_directory(void) {
         "test-symlink2.txt",
         "test-3.txt",
         "new_file.txt",
+        "empty.txt",
+        "newlines.txt",
         NULL
     };
 
     char* test_dirs[] = {
         "test",
         "test-rec",
+        "empty-dir",
+        "long-dir",
         NULL
     };
 
@@ -801,6 +810,159 @@ MU_TEST(test_dir_fullpaths) {
 
 
 /*******************************************************************************
+*    Test edge cases
+*******************************************************************************/
+static char* __write_test_file(const char* name, const char* contents) {
+    char* filepath = __str_snprintf("%s%c%s", test_dir, FS_PATH_SEPARATOR, name);
+    FILE* fobj = fopen(filepath, "wb");
+    fputs(contents, fobj);
+    fclose(fobj);
+    return filepath;
+}
+
+#if !(defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64))
+MU_TEST(test_resolve_path_absolute_no_exist) {
+    char* path = fs_resolve_path("/c_utils_does_not_exist");
+    mu_assert_string_eq("/c_utils_does_not_exist", path);
+    free(path);
+
+    path = fs_resolve_path("/c_utils_does_not_exist/a/b.txt");
+    mu_assert_string_eq("/c_utils_does_not_exist/a/b.txt", path);
+    free(path);
+}
+#endif
+
+MU_TEST(test_resolve_path_relative_first_missing) {
+    char* tmp = __str_snprintf("c_utils_nx%ca%cb.txt", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    char* cwd = fs_cwd();
+    char* expected = __str_snprintf("%s%c%s", cwd, FS_PATH_SEPARATOR, tmp);
+    char* path = fs_resolve_path(tmp);
+    mu_assert_string_eq(expected, path);
+    free(path);
+    free(expected);
+    free(cwd);
+    free(tmp);
+}
+
+MU_TEST(test_mkdir_recursive_new_relative_tree) {
+    char* top = __str_snprintf("c_utils_nx_mkdir");
+    char* deep = __str_snprintf("%s%ca%cb", top, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    fs_rmdir_alt(top, true);  /* in case a previous run left it behind */
+    mu_assert_int_eq(FS_SUCCESS, fs_mkdir(deep, true));
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(deep));
+    mu_assert_int_eq(FS_SUCCESS, fs_rmdir_alt(top, true));
+    mu_assert_int_eq(FS_NO_EXISTS, fs_identify_path(top));
+    free(deep);
+    free(top);
+}
+
+MU_TEST(test_combine_filepath_empty_path) {
+    char* res = fs_combine_filepath("", "test.txt");
+    mu_assert_string_eq("test.txt", res);
+    free(res);
+
+    char tmp[64] = {0};
+    mu_assert_string_eq("test.txt", fs_combine_filepath_alt("", "test.txt", tmp));
+}
+
+MU_TEST(test_file_t_parse_lines_repeated) {
+    char* filepath = __str_snprintf("%s%ctest.txt", test_dir, FS_PATH_SEPARATOR);
+    file_t f = f_init(filepath);
+    free(filepath);
+
+    char** lines = f_parse_lines(f);
+    mu_assert_int_eq(5, f_number_lines(f));
+    lines = f_parse_lines(f);  /* parsing again returns the same lines */
+    mu_assert_int_eq(5, f_number_lines(f));
+    mu_assert_int_eq(843, strlen(lines[0]));
+
+    /* re-reading drops the old lines (which pointed into the old buffer) */
+    mu_assert_not_null(f_read_file(f));
+    mu_assert_int_eq(0, f_number_lines(f));
+    mu_assert_null(f_lines(f));
+    lines = f_parse_lines(f);
+    mu_assert_int_eq(5, f_number_lines(f));
+    mu_assert_int_eq(843, strlen(lines[0]));
+    mu_assert_int_eq(452, strlen(lines[4]));
+
+    f_free(f);
+}
+
+MU_TEST(test_file_t_no_lines) {
+    char* filepath = __write_test_file("empty.txt", "");
+    file_t f = f_init(filepath);
+    mu_assert_not_null(f);
+    mu_assert_not_null(f_parse_lines(f));
+    mu_assert_int_eq(0, f_number_lines(f));
+    f_free(f);
+    fs_remove_file(filepath);
+    free(filepath);
+
+    filepath = __write_test_file("newlines.txt", "\n\n\r\n");
+    f = f_init(filepath);
+    mu_assert_not_null(f_parse_lines(f));
+    mu_assert_int_eq(0, f_number_lines(f));
+    f_free(f);
+    fs_remove_file(filepath);
+    free(filepath);
+}
+
+MU_TEST(test_file_t_init_null) {
+    mu_assert_null(f_init(NULL));
+}
+
+MU_TEST(test_dir_t_empty_dir) {
+    char* path = __str_snprintf("%s%cempty-dir", test_dir, FS_PATH_SEPARATOR);
+    fs_mkdir(path, false);
+    dir_t d = d_init(path);
+    mu_assert_not_null(d);
+    mu_assert_int_eq(0, d_num_items(d));
+    mu_assert_int_eq(FS_SUCCESS, d_update_list(d));
+    mu_assert_int_eq(0, d_num_items(d));
+    d_free(d);
+    fs_rmdir(path);
+    free(path);
+}
+
+MU_TEST(test_dir_t_long_path) {
+    /* d_update_list used to build each entry's path in a fixed 2048 byte
+       buffer; build a tree whose paths are longer than that (only possible
+       where PATH_MAX allows it, e.g. Linux) */
+    char* base = __str_snprintf("%s%clong-dir", test_dir, FS_PATH_SEPARATOR);
+    fs_rmdir_alt(base, true);
+    fs_mkdir(base, false);
+    char segment[201];
+    memset(segment, 'L', 200);
+    segment[200] = '\0';
+
+    char* cur = __str_duplicate(base);
+    while (strlen(cur) < 2300) {
+        char* next = __str_snprintf("%s%c%s", cur, FS_PATH_SEPARATOR, segment);
+        if (fs_mkdir(next, false) != FS_SUCCESS) {  /* hit the platform's path limit */
+            free(next);
+            break;
+        }
+        free(cur);
+        cur = next;
+    }
+
+    if (strlen(cur) >= 2300) {
+        char* parent = __str_extract_substring(cur, 0, strlen(cur) - 201);
+        dir_t d = d_init(parent);
+        mu_assert_not_null(d);
+        mu_assert_int_eq(1, d_num_items(d));
+        mu_assert_int_eq(1, d_num_dirs(d));
+        mu_assert_string_eq(cur, d_items_full_path(d)[0]);
+        d_free(d);
+        free(parent);
+    }
+
+    fs_rmdir_alt(base, true);
+    free(cur);
+    free(base);
+}
+
+/*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
 MU_TEST_SUITE(test_suite) {
@@ -876,6 +1038,21 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_dir_init_fail);
     MU_RUN_TEST(test_dir_update_list);
     MU_RUN_TEST(test_dir_fullpaths);
+
+    /***************************************************************************
+    *   edge cases
+    ***************************************************************************/
+#if !(defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64))
+    MU_RUN_TEST(test_resolve_path_absolute_no_exist);
+#endif
+    MU_RUN_TEST(test_resolve_path_relative_first_missing);
+    MU_RUN_TEST(test_mkdir_recursive_new_relative_tree);
+    MU_RUN_TEST(test_combine_filepath_empty_path);
+    MU_RUN_TEST(test_file_t_parse_lines_repeated);
+    MU_RUN_TEST(test_file_t_no_lines);
+    MU_RUN_TEST(test_file_t_init_null);
+    MU_RUN_TEST(test_dir_t_empty_dir);
+    MU_RUN_TEST(test_dir_t_long_path);
 }
 
 

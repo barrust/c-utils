@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include "../src/minunit.h"
 #include "../src/queue.h"
+#include "../src/dllist.h"  /* must be usable alongside queue.h */
 
 
 queue_list_t q;
@@ -100,6 +101,19 @@ MU_TEST(test_queue_free) {
 }
 
 /*******************************************************************************
+*   Test that queue.h can be used alongside dllist.h
+*******************************************************************************/
+MU_TEST(test_coexists_with_dllist) {
+    /* queue.h and dllist.h used to both define `struct __dll_node`, so
+       including both in one file failed to compile */
+    int a = 1, b = 2;
+    queue_node qn = {&a, NULL, NULL};
+    dll_node dn = {&b, NULL, NULL};
+    mu_assert_int_eq(1, *(int*)qn.data);
+    mu_assert_int_eq(2, *(int*)dn.data);
+}
+
+/*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
 MU_TEST_SUITE(test_suite) {
@@ -109,6 +123,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_simple_pushes);
     MU_RUN_TEST(test_simple_pops);
     MU_RUN_TEST(test_queue_free);
+    MU_RUN_TEST(test_coexists_with_dllist);
 }
 
 

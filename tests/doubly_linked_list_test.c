@@ -327,7 +327,7 @@ MU_TEST(test_remove_early_element) {
     }
 
     int* val = (int*)dll_remove(l, 3);  /* 0 based */
-    mu_assert_int_eq(2, *val);
+    mu_assert_int_eq(3, *val);
     mu_assert_int_eq(9, dll_num_elements(l));
     free(val);
 
@@ -335,7 +335,7 @@ MU_TEST(test_remove_early_element) {
     dll_node* n = dll_first_node(l);
     while (n != NULL) {
         val = (int*)n->data;
-        if (w == 2)
+        if (w == 3)
             ++w;
         mu_assert_int_eq(w++, *val);
         n = n->next;
@@ -345,7 +345,7 @@ MU_TEST(test_remove_early_element) {
     w = 9;
     while (n != NULL) {
         val = (int*)n->data;
-        if (w == 2)
+        if (w == 3)
             --w;
         mu_assert_int_eq(w--, *val);
         n = n->prev;
@@ -361,7 +361,7 @@ MU_TEST(test_remove_late_element) {
     }
 
     int* val = (int*)dll_remove(l, 8);  /* 0 based */
-    mu_assert_int_eq(7, *val);
+    mu_assert_int_eq(8, *val);
     mu_assert_int_eq(9, dll_num_elements(l));
     free(val);
 
@@ -369,7 +369,7 @@ MU_TEST(test_remove_late_element) {
     dll_node* n = dll_first_node(l);
     while (n != NULL) {
         val = (int*)n->data;
-        if (w == 7)
+        if (w == 8)
             ++w;
         mu_assert_int_eq(w++, *val);
         n = n->next;
@@ -379,7 +379,7 @@ MU_TEST(test_remove_late_element) {
     w = 9;
     while (n != NULL) {
         val = (int*)n->data;
-        if (w == 7)
+        if (w == 8)
             --w;
         mu_assert_int_eq(w--, *val);
         n = n->prev;
@@ -395,7 +395,7 @@ MU_TEST(test_remove_late_element_neg) {
     }
     int* val = (int*)dll_remove(l, -2);
     // printlist(l);
-    mu_assert_int_eq(7, *val);
+    mu_assert_int_eq(8, *val);
     mu_assert_int_eq(9, dll_num_elements(l));
     free(val);
 
@@ -403,7 +403,7 @@ MU_TEST(test_remove_late_element_neg) {
     dll_node* n = dll_first_node(l);
     while (n != NULL) {
         val = (int*)n->data;
-        if (w == 7)
+        if (w == 8)
             ++w;
         mu_assert_int_eq(w++, *val);
         n = n->next;
@@ -413,7 +413,7 @@ MU_TEST(test_remove_late_element_neg) {
     w = 9;
     while (n != NULL) {
         val = (int*)n->data;
-        if (w == 7)
+        if (w == 8)
             --w;
         mu_assert_int_eq(w--, *val);
         n = n->prev;
@@ -492,6 +492,52 @@ MU_TEST(test_remove_error_neg) {
     mu_assert_null(res);
 }
 
+MU_TEST(test_remove_second_element) {
+    int i;
+    for (i = 0; i < 6; i++) {
+        int* t = (int*)calloc(1, sizeof(int));
+        *t = i;
+        dll_append(l, t);
+    }
+    int* val = (int*)dll_remove(l, 1);
+    mu_assert_int_eq(1, *val);
+    free(val);
+    val = (int*)dll_remove(l, 2);  /* list is now 0,2,3,4,5 */
+    mu_assert_int_eq(3, *val);
+    free(val);
+    mu_assert_int_eq(4, dll_num_elements(l));
+
+    int expected[] = {0, 2, 4, 5};
+    dll_node* n = dll_first_node(l);
+    for (i = 0; i < 4; i++) {
+        mu_assert_int_eq(expected[i], *(int*)n->data);
+        n = n->next;
+    }
+    n = dll_last_node(l);
+    for (i = 3; i >= 0; i--) {
+        mu_assert_int_eq(expected[i], *(int*)n->data);
+        n = n->prev;
+    }
+}
+
+MU_TEST(test_remove_error_pos) {
+    int i;
+    for (i = 0; i < 5; i++) {
+        int* t = (int*)calloc(1, sizeof(int));
+        *t = i;
+        dll_append(l, t);
+    }
+    mu_assert_null(dll_remove(l, 5));
+    mu_assert_null(dll_remove(l, 100));
+    mu_assert_int_eq(5, dll_num_elements(l));
+}
+
+MU_TEST(test_remove_empty) {
+    mu_assert_null(dll_remove(l, 0));
+    mu_assert_null(dll_remove(l, -1));
+    mu_assert_int_eq(0, dll_num_elements(l));
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -529,6 +575,9 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_remove_alt);
     MU_RUN_TEST(test_remove_error_neg);
     MU_RUN_TEST(test_remove_only_elm);
+    MU_RUN_TEST(test_remove_second_element);
+    MU_RUN_TEST(test_remove_error_pos);
+    MU_RUN_TEST(test_remove_empty);
 }
 
 

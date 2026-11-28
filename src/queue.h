@@ -24,18 +24,18 @@
 extern "C" {
 #endif
 
-typedef struct __doubly_linked_list q_list;
-typedef struct __doubly_linked_list *queue_list_t;
+typedef struct __queue_list q_list;
+typedef struct __queue_list *queue_list_t;
 
 
 #define QUEUE_SUCCESS          0
 #define QUEUE_FAILURE         -1
 
 
-typedef struct __dll_node {
+typedef struct __queue_node {
     void* data;
-    struct __dll_node* next;
-    struct __dll_node* prev;
+    struct __queue_node* next;
+    struct __queue_node* prev;
 } queue_node;
 
 

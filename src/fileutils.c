@@ -171,35 +171,50 @@ char* fs_resolve_path(const char* path) {
 
     char* new_path = NULL;
     char* tmp = __str_duplicate(path);
+    if (tmp == NULL)
+        return NULL;
+
+    /* walk back from the last FS_PATH_SEPARATOR until a prefix resolves, then
+       append the (possibly not yet existing) remainder to it */
     int pos = __str_find_reverse(tmp, FS_PATH_SEPARATOR);
-
-    if (pos == -1) {
-        char* cwd = fs_cwd();
-        new_path = (char*)calloc(strlen(cwd) + 2 + strlen(path), sizeof(char));
-        snprintf(new_path, strlen(cwd) + 2 + strlen(path), "%s%c%s", cwd, FS_PATH_SEPARATOR, path);
-        free(cwd);
-    }
-
     while (pos != -1) {
         tmp[pos] = '\0';
-        char* p = realpath(tmp, NULL);
+        char* p;
+        if (pos == 0) {
+            /* the prefix is the root itself; realpath("") fails */
+            const char root[2] = {FS_PATH_SEPARATOR, '\0'};
+            p = realpath(root, NULL);
+        } else {
+            p = realpath(tmp, NULL);
+        }
         if (p != NULL) {
-            const char* s = tmp + (pos + 1);
-            int p_len = strlen(p), t_len = strlen(s);
-            new_path = (char*)calloc(p_len + t_len + 3, sizeof(char));  /* include slash x2 and \0 */
-            snprintf(new_path, p_len + 2 + t_len, "%s%c%s", p, FS_PATH_SEPARATOR, s);
+            new_path = fs_combine_filepath(p, tmp + pos + 1);
             free(p);
             break;
         }
         int tmp_pos = __str_find_reverse(tmp, FS_PATH_SEPARATOR);
-        pos[tmp] = FS_PATH_SEPARATOR;
+        tmp[pos] = FS_PATH_SEPARATOR;
         pos = tmp_pos;
     }
     free(tmp);
 
+    /* nothing resolved: a relative path whose first component does not exist
+       (or has no FS_PATH_SEPARATOR at all), so it is relative to the cwd */
+    if (new_path == NULL) {
+        if (path[0] == FS_PATH_SEPARATOR)
+            return NULL;  /* could not even resolve the root */
+        char* cwd = fs_cwd();
+        if (cwd == NULL)
+            return NULL;
+        new_path = fs_combine_filepath(cwd, path);
+        free(cwd);
+        if (new_path == NULL)
+            return NULL;
+    }
+
     /* ensure no trailing FS_PATH_SEPARATOR */
-    int len = strlen(new_path);
-    if (new_path[len - 1] == FS_PATH_SEPARATOR)
+    size_t len = strlen(new_path);
+    if (len > 1 && new_path[len - 1] == FS_PATH_SEPARATOR)
         new_path[len - 1] = '\0';
 
     return new_path;
@@ -212,23 +227,29 @@ char* fs_combine_filepath(const char* path, const char* filename) {
 char* fs_combine_filepath_alt(const char* path, const char* filename, char* res) {
     if (path == NULL && filename == NULL)
         return NULL;  /* error case */
-    else if (path == NULL && filename != NULL) {
+    if (path == NULL) {
         if (res == NULL)
             return __str_duplicate(filename);
         return strcpy(res, filename);
     }
-    else if (path != NULL && filename == NULL) {
+    if (filename == NULL) {
         if (res == NULL)
             return __str_duplicate(path);
         return strcpy(res, path);
     }
 
-    int p_len = 0;
-    if (path != NULL)
-        p_len = strlen(path);
+    int p_len = strlen(path);
+    if (p_len == 0) {  /* nothing to join; avoid reading path[-1] */
+        if (res == NULL)
+            return __str_duplicate(filename);
+        return strcpy(res, filename);
+    }
 
-    if (res == NULL)
+    if (res == NULL) {
         res = (char*)calloc(p_len + strlen(filename) + 2, sizeof(char)); /* 2 for FS_PATH_SEPARATOR and NULL */
+        if (res == NULL)
+            return NULL;
+    }
 
     strcpy(res, path);
     if (res[p_len - 1] == FS_PATH_SEPARATOR) {
@@ -243,11 +264,22 @@ char* fs_combine_filepath_alt(const char* path, const char* filename, char* res)
 char* fs_cwd(void) {
     size_t malsize = 16; /* some defult power of 2... */
     char* buf = (char*)malloc(malsize);
+    if (buf == NULL)
+        return NULL;
     errno = 0;
-    while(getcwd(buf, malsize) == NULL && errno == ERANGE) {
+    while (getcwd(buf, malsize) == NULL) {
+        if (errno != ERANGE) {  /* a real error, not just a small buffer */
+            free(buf);
+            return NULL;
+        }
         malsize *= 2;
         char* tmp = (char*)realloc(buf, malsize * sizeof(char));
+        if (tmp == NULL) {
+            free(buf);
+            return NULL;
+        }
         buf = tmp;
+        errno = 0;
     }
     return buf;
 }
@@ -331,6 +363,10 @@ int fs_mkdir_alt(const char* path, bool recursive, mode_t mode) {
     /* add a trailing FS_PATH_SEPARATOR for the loop to work! */
     len = strlen(new_path);
     char* tmp = (char*)realloc(new_path, len + 2);
+    if (tmp == NULL) {
+        free(new_path);
+        return FS_FAILURE;
+    }
     tmp[len] = FS_PATH_SEPARATOR;
     tmp[len + 1] = '\0';
     new_path = tmp;
@@ -447,6 +483,8 @@ char* fs_mode_to_string_alt(mode_t mode, char* res) {
         tmp = (char*)calloc(11, sizeof(char));
     else
         tmp = res;
+    if (tmp == NULL)
+        return NULL;
 
     tmp[0] = S_ISDIR(mode) == 0 ? '-' : 'd';
     tmp[1] = (mode & S_IRUSR) ? 'r' : '-';
@@ -486,6 +524,8 @@ unsigned short fs_string_to_mode(const char* s) {
 *******************************************************************************/
 
 file_t f_init(const char* filepath) {
+    if (filepath == NULL)
+        return NULL;
     errno = 0;
     struct stat stats;
     if (stat(filepath, &stats) == -1) {
@@ -498,6 +538,8 @@ file_t f_init(const char* filepath) {
         return NULL; /* it isn't a file or symlink */
 
     file_t f = (file_t)calloc(1, sizeof(file_struct));
+    if (f == NULL)
+        return NULL;
     /* set the defaults */
     f->filename = NULL;
     f->extension = NULL;
@@ -511,9 +553,17 @@ file_t f_init(const char* filepath) {
 
     char* path = NULL;
     __parse_file_info(filepath, &path, &f->filename);
-    f->basepath = realpath(path, NULL);
-    f->absolute_path = fs_combine_filepath(f->basepath, f->filename);
+    f->basepath = path == NULL ? NULL : realpath(path, NULL);
     free(path);
+    if (f->basepath == NULL || f->filename == NULL) {
+        f_free(f);
+        return NULL;
+    }
+    f->absolute_path = fs_combine_filepath(f->basepath, f->filename);
+    if (f->absolute_path == NULL) {
+        f_free(f);
+        return NULL;
+    }
     int ex_pos = __str_find_reverse(f->filename, '.');
     if (ex_pos != -1)
         f->extension = __str_extract_substring(f->filename, ex_pos + 1, strlen(f->filename));
@@ -523,6 +573,8 @@ file_t f_init(const char* filepath) {
 
 
 void f_free(file_t f) {
+    if (f == NULL)
+        return;
     free(f->basepath);
     free(f->filename);
     free(f->extension);
@@ -589,32 +641,42 @@ char* f_buffer(file_t f) {
 }
 
 const char* f_read_file(file_t f) {
+    /* any previously parsed lines point into the old buffer */
+    free(f->lines);
+    f->lines = NULL;
+    f->num_lines = 0;
     free(f->buffer);
+    f->buffer = NULL;
 
-    int blen = strlen(f->basepath), flen = strlen(f->filename);
-    char* full_path = (char*)calloc(blen + flen + 2, sizeof(char)); /* FS_PATH_SEPARATOR and '\0' */
-    strcpy(full_path, f->basepath);
-    full_path[blen] = FS_PATH_SEPARATOR;
-    strcpy(full_path + blen + 1, f->filename);
-
-    FILE* fobj = fopen(full_path, "rb");
-    if (fobj == NULL) {
-        free(full_path);
+    FILE* fobj = fopen(f->absolute_path, "rb");
+    if (fobj == NULL)
         return NULL;
-    }
-    free(full_path);
+
+    /* the file may have changed size since f_init */
+    struct stat stats;
+    if (stat(f->absolute_path, &stats) == 0)
+        f->filesize = stats.st_size;
 
     f->buffer = (char*)calloc(f->filesize + 1, sizeof(char));
-    size_t read = fread(f->buffer, sizeof(char), f->filesize, fobj);
-    if (read != f->filesize) {
+    if (f->buffer == NULL) {
         fclose(fobj);
         return NULL;
     }
+    size_t read = fread(f->buffer, sizeof(char), f->filesize, fobj);
     fclose(fobj);
+    if (read != f->filesize) {
+        free(f->buffer);
+        f->buffer = NULL;
+        return NULL;
+    }
     return f->buffer;
 }
 
 char** f_parse_lines(file_t f) {
+    /* the buffer is split in place, so it can only be parsed once per read */
+    if (f->lines != NULL)
+        return f->lines;
+
     if (f->buffer == NULL) {
         const char* buf = f_read_file(f);
         if (buf == NULL)
@@ -623,6 +685,8 @@ char** f_parse_lines(file_t f) {
 
     size_t num = 0;
     char** res = __str_split_string_any(f->buffer, "\n\r\f", &num);
+    if (res == NULL)
+        return NULL;
     f->num_lines = num;
     f->lines = res;
     return res;
@@ -637,7 +701,13 @@ dir_t d_init(const char* path) {
     }
 
     dir_t d = (dir_t)calloc(1, sizeof(dir_struct));
+    if (d == NULL)
+        return NULL;
     d->full_path = fs_resolve_path(path);
+    if (d->full_path == NULL) {
+        free(d);
+        return NULL;
+    }
     d->num_subitems = 0;
     d->num_subfiles = 0;
     d->num_subdirs = 0;
@@ -708,7 +778,31 @@ int d_update_list(dir_t d) {
     if (new_ls == NULL)
         return FS_FAILURE;
 
+    /* allocate one extra slot so a NULL result always means out of memory
+       (calloc(0, ...) is allowed to return NULL) */
+    size_t slots = (size_t)tmp + 1;
+    char** items_fullpath = (char**)calloc(slots, sizeof(char*));
+    char** files = (char**)calloc(slots, sizeof(char*));
+    char** files_fullpath = (char**)calloc(slots, sizeof(char*));
+    char** dirs = (char**)calloc(slots, sizeof(char*));
+    char** dirs_fullpath = (char**)calloc(slots, sizeof(char*));
     int i;
+    bool ok = items_fullpath != NULL && files != NULL && files_fullpath != NULL && dirs != NULL && dirs_fullpath != NULL;
+    for (i = 0; ok && i < tmp; ++i) {
+        items_fullpath[i] = fs_combine_filepath(d->full_path, new_ls[i]);
+        ok = items_fullpath[i] != NULL;
+    }
+    if (!ok) {  /* leave the previous listing in place */
+        __free_double_array(new_ls, tmp);
+        if (items_fullpath != NULL)
+            __free_double_array(items_fullpath, tmp);
+        free(files);
+        free(files_fullpath);
+        free(dirs);
+        free(dirs_fullpath);
+        return FS_FAILURE;
+    }
+
     /* make sure previously pulled information is free */
     __free_double_array(d->subitems, d->num_subitems);
     __free_double_array(d->subitems_fullpath, d->num_subitems);
@@ -720,20 +814,17 @@ int d_update_list(dir_t d) {
     /* now pull everything */
     d->num_subitems = tmp;
     d->subitems = new_ls;
+    d->subitems_fullpath = items_fullpath;
+    d->subfiles = files;
+    d->subfiles_fullpath = files_fullpath;
+    d->subdirs = dirs;
+    d->subdirs_fullpath = dirs_fullpath;
+
     /* now parse into different types */
     d->num_subdirs = 0;
     d->num_subfiles = 0;
-    d->subitems_fullpath = (char**)calloc(d->num_subitems, sizeof(char*));
-    d->subfiles = (char**)calloc(d->num_subitems, sizeof(char*));
-    d->subfiles_fullpath = (char**)calloc(d->num_subitems, sizeof(char*));
-    d->subdirs = (char**)calloc(d->num_subitems, sizeof(char*));
-    d->subdirs_fullpath = (char**)calloc(d->num_subitems, sizeof(char*));
-
-    char full_path[2048] = {0};
     for (i = 0; i < d->num_subitems; ++i) {
-        fs_combine_filepath_alt(d->full_path, d->subitems[i], full_path);
-        d->subitems_fullpath[i] = __str_duplicate(full_path);
-        if (fs_identify_path(full_path) == FS_DIRECTORY) {
+        if (fs_identify_path(d->subitems_fullpath[i]) == FS_DIRECTORY) {
             /* place it into the directory list */
             d->subdirs[d->num_subdirs] = d->subitems[i];
             d->subdirs_fullpath[d->num_subdirs] = d->subitems_fullpath[i];
@@ -746,15 +837,24 @@ int d_update_list(dir_t d) {
         }
     }
 
-    /* reduce the memory needed for subfiles and subdirs */
-    char** t = (char**)realloc(d->subdirs, sizeof(char*) * (d->num_subdirs));
-    d->subdirs = t;
-    char** q = (char**)realloc(d->subdirs_fullpath, sizeof(char*) * (d->num_subdirs));
-    d->subdirs_fullpath = q;
-    char** s = (char**)realloc(d->subfiles, sizeof(char*) * (d->num_subfiles));
-    d->subfiles = s;
-    char** w = (char**)realloc(d->subfiles_fullpath, sizeof(char*) * (d->num_subfiles));
-    d->subfiles_fullpath = w;
+    /* reduce the memory needed for subfiles and subdirs; keep the original
+       allocation if shrinking fails (or would be a 0-byte realloc) */
+    if (d->num_subdirs > 0) {
+        char** t = (char**)realloc(d->subdirs, sizeof(char*) * d->num_subdirs);
+        if (t != NULL)
+            d->subdirs = t;
+        t = (char**)realloc(d->subdirs_fullpath, sizeof(char*) * d->num_subdirs);
+        if (t != NULL)
+            d->subdirs_fullpath = t;
+    }
+    if (d->num_subfiles > 0) {
+        char** t = (char**)realloc(d->subfiles, sizeof(char*) * d->num_subfiles);
+        if (t != NULL)
+            d->subfiles = t;
+        t = (char**)realloc(d->subfiles_fullpath, sizeof(char*) * d->num_subfiles);
+        if (t != NULL)
+            d->subfiles_fullpath = t;
+    }
 
     return FS_SUCCESS;
 }
@@ -823,6 +923,9 @@ static char** __fs_list_dir(const char* path, int* elms) {
     int growth_num = 10;
     int cur_size = growth_num;
     char** paths = (char**)calloc(cur_size, sizeof(char*));
+    *elms = 0;
+    if (paths == NULL)
+        return NULL;
 
 #if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
     WIN32_FIND_DATA findFileData;
@@ -840,11 +943,16 @@ static char** __fs_list_dir(const char* path, int* elms) {
                 continue;
             else if (item_len == 2 && strcmp(findFileData.cFileName, "..") == 0)
                 continue;
-            paths[el_num++] = __str_duplicate(findFileData.cFileName);
+            char* name = __str_duplicate(findFileData.cFileName);
+            if (name == NULL)
+                break;
+            paths[el_num++] = name;
 
             if (el_num == cur_size) {
+                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
+                if (tmp == NULL)
+                    break;  /* return what we have so far */
                 cur_size += growth_num;
-                char** tmp = (char**)realloc(paths, sizeof(char*) * cur_size);
                 paths = tmp;
             }
         } while (FindNextFile(hFind, &findFileData) != 0);
@@ -863,11 +971,16 @@ static char** __fs_list_dir(const char* path, int* elms) {
                 continue;
             else if (item_len == 2 && strcmp(dir->d_name, "..") == 0)
                 continue;
-            paths[el_num++] = __str_duplicate(dir->d_name);
+            char* name = __str_duplicate(dir->d_name);
+            if (name == NULL)
+                break;
+            paths[el_num++] = name;
 
             if (el_num == cur_size) {
+                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
+                if (tmp == NULL)
+                    break;  /* return what we have so far */
                 cur_size += growth_num;
-                char** tmp = (char**)realloc(paths, sizeof(char*) * cur_size);
                 paths = tmp;
             }
         }
@@ -875,9 +988,11 @@ static char** __fs_list_dir(const char* path, int* elms) {
     }
 #endif
 
-    if (cur_size != el_num) {
+    /* shrink to fit; realloc to 0 bytes may free `paths` and return NULL */
+    if (el_num > 0 && cur_size != el_num) {
         char** tmp = (char**)realloc(paths, sizeof(char*) * el_num);
-        paths = tmp;
+        if (tmp != NULL)
+            paths = tmp;
     }
     *elms = el_num;
     qsort(paths, el_num, sizeof(const char*), __cmp_str);
@@ -909,6 +1024,8 @@ static char* __str_extract_substring(const char* s, size_t start, size_t length)
         return __str_duplicate(s + start);
 
     char* ret = (char*)calloc(length + 1, sizeof(char));
+    if (ret == NULL)
+        return NULL;
     strncpy(ret, s + start, length);
     return ret;
 }
@@ -922,6 +1039,8 @@ static char** __str_split_string_any(char* s, const char* s2, size_t* num) {
 
     size_t max_size = __str_find_cnt_any(s, find);
     char** results = (char**)calloc(max_size + 1,  sizeof(char*));
+    if (results == NULL)
+        return NULL;
     char* loc = s;
     int cnt = 0;
     int len = __str_find_any(loc, find);
@@ -941,6 +1060,9 @@ static char** __str_split_string_any(char* s, const char* s2, size_t* num) {
         results[cnt++] = loc;
     *num = cnt;
 
+    /* realloc to 0 bytes may free `results` and return NULL */
+    if (cnt == 0)
+        return results;
     char** v = (char**)realloc(results, cnt * sizeof(char*));
     if (v == NULL)
         return results;
@@ -992,7 +1114,12 @@ static void __parse_file_info(const char* full_filepath, char** filepath, char**
         return;
     }
 
-    *filepath = __str_extract_substring(full_filepath, 0, slash_loc);
+    if (slash_loc == 0) {  /* file directly under the root; keep the root */
+        const char root[2] = {FS_PATH_SEPARATOR, '\0'};
+        *filepath = __str_duplicate(root);
+    } else {
+        *filepath = __str_extract_substring(full_filepath, 0, slash_loc);
+    }
     *filename = __str_extract_substring(full_filepath, slash_loc + 1, pathlen);
     return;
 }

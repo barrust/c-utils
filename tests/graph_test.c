@@ -440,6 +440,86 @@ MU_TEST(test_g_depth_first_traverse) {
 }
 
 /*******************************************************************************
+*   Test boundaries and growth
+*******************************************************************************/
+MU_TEST(test_get_past_end_at_capacity) {
+    graph_t q = g_init_alt(4);
+    int i;
+    for (i = 0; i < 4; i++)
+        g_vertex_add(q, NULL);
+    for (i = 0; i < 4; i++)
+        g_edge_add(q, 0, 1, NULL);
+    mu_assert_int_eq(4, g_vertices_inserted(q));
+    mu_assert_null(g_vertex_get(q, 4));
+    mu_assert_null(g_vertex_get(q, 5000));
+    mu_assert_null(g_edge_get(q, 4));
+    mu_assert_null(g_edge_add(q, 0, 4, NULL));
+    mu_assert_null(g_edge_remove(q, 4));
+    mu_assert_null(g_vertex_remove(q, 4));
+    g_free(q);
+}
+
+MU_TEST(test_add_alt_at_double_capacity) {
+    graph_t q = g_init_alt(4);
+    vertex_t v = g_vertex_add_alt(q, 8, NULL);
+    mu_assert_not_null(v);
+    mu_assert_int_eq(8, g_vertex_id(g_vertex_get(q, 8)));
+    mu_assert_int_eq(9, g_vertices_inserted(q));
+    g_free(q);
+}
+
+MU_TEST(test_add_alt_zero_then_add) {
+    vertex_t v = g_vertex_add_alt(g, 0, NULL);
+    mu_assert_not_null(v);
+    mu_assert_int_eq(1, g_vertices_inserted(g));
+    v = g_vertex_add(g, NULL);
+    mu_assert_not_null(v);
+    mu_assert_int_eq(1, g_vertex_id(v));
+    mu_assert_int_eq(2, g_num_vertices(g));
+}
+
+MU_TEST(test_remove_vertex_with_full_edge_array) {
+    graph_t q = g_init_alt(4);
+    g_vertex_add(q, NULL);
+    g_vertex_add(q, NULL);
+    int i;
+    for (i = 0; i < 4; i++)
+        g_edge_add(q, 0, 1, NULL);
+    mu_assert_int_eq(4, g_num_edges(q));
+    vertex_t v = g_vertex_remove(q, 0);
+    mu_assert_not_null(v);
+    mu_assert_int_eq(0, g_num_edges(q));
+    mu_assert_int_eq(0, g_vertex_num_edges_in(g_vertex_get(q, 1)));
+    g_vertex_free(v);
+    g_free(q);
+}
+
+MU_TEST(test_init_zero_size) {
+    graph_t q = g_init_alt(0);
+    mu_assert_not_null(q);
+    mu_assert_not_null(g_vertex_add(q, NULL));
+    mu_assert_not_null(g_vertex_add(q, NULL));
+    mu_assert_not_null(g_vertex_add_alt(q, 5, NULL));
+    mu_assert_not_null(g_edge_add(q, 0, 1, NULL));
+    mu_assert_not_null(g_edge_add(q, 1, 5, NULL));
+    mu_assert_int_eq(3, g_num_vertices(q));
+    mu_assert_int_eq(2, g_num_edges(q));
+    g_free(q);
+}
+
+MU_TEST(test_many_out_edges) {
+    __add_vertices(g, 2);
+    unsigned int i;
+    for (i = 0; i < 40; i++)
+        mu_assert_not_null(g_edge_add(g, 0, 1, NULL));
+    vertex_t v = g_vertex_get(g, 0);
+    mu_assert_int_eq(40, g_vertex_num_edges_out(v));
+    for (i = 0; i < 40; i++)
+        mu_assert_not_null(g_vertex_edge(v, i));
+    mu_assert_int_eq(40, g_vertex_num_edges_in(g_vertex_get(g, 1)));
+}
+
+/*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
 MU_TEST_SUITE(test_suite) {
@@ -451,6 +531,14 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_add_vertices);
     MU_RUN_TEST(test_add_verticies_idx_error);
     MU_RUN_TEST(test_add_vertex_large_idx);
+
+    /* boundaries / growth */
+    MU_RUN_TEST(test_get_past_end_at_capacity);
+    MU_RUN_TEST(test_add_alt_at_double_capacity);
+    MU_RUN_TEST(test_add_alt_zero_then_add);
+    MU_RUN_TEST(test_remove_vertex_with_full_edge_array);
+    MU_RUN_TEST(test_init_zero_size);
+    MU_RUN_TEST(test_many_out_edges);
     MU_RUN_TEST(test_remove_vertices);
     MU_RUN_TEST(test_vertices_growth);
     MU_RUN_TEST(test_updating_vertex_metadata);

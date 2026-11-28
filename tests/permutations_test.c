@@ -101,6 +101,54 @@ MU_TEST(test_sub_overflow) {
     mu_assert_string_eq("AAAAAAAA", perm_to_string(p));
 }
 
+MU_TEST(test_sub_past_zero_updates_string) {
+    perm_add(p, 2);
+    mu_assert_string_eq("AAAAAAAC", perm_to_string(p));
+    perm_sub(p, 5);
+    mu_assert_string_eq("AAAAAAAA", perm_to_string(p));
+    const unsigned short* perm = perm_current_permutation(p);
+    int i;
+    for (i = 0; i < 8; i++)
+        mu_assert_int_eq(0, perm[i]);
+}
+
+MU_TEST(test_single_position_wraps) {
+    permutations_t q = perm_init(1, "ab");
+    mu_assert_string_eq("a", perm_to_string(q));
+    perm_inc(q);
+    mu_assert_string_eq("b", perm_to_string(q));
+    perm_inc(q);
+    mu_assert_string_eq("a", perm_to_string(q));
+    perm_add(q, 3);
+    mu_assert_string_eq("b", perm_to_string(q));
+    perm_sub(q, 5);
+    mu_assert_string_eq("a", perm_to_string(q));
+    perm_free(q);
+}
+
+MU_TEST(test_zero_length_input) {
+    permutations_t q = perm_init(0, "ab");
+    mu_assert_not_null(q);
+    perm_inc(q);
+    perm_add(q, 10);
+    perm_dec(q);
+    mu_assert_string_eq("", perm_to_string(q));
+    perm_free(q);
+}
+
+MU_TEST(test_empty_alphabet) {
+    permutations_t q = perm_init(3, "");
+    mu_assert_not_null(q);
+    perm_inc(q);
+    perm_dec(q);
+    mu_assert_int_eq(0, perm_alphabet_length(q));
+    perm_free(q);
+}
+
+MU_TEST(test_null_alphabet) {
+    mu_assert_null(perm_init(3, NULL));
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -119,6 +167,13 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_dec);
     MU_RUN_TEST(test_sub);
     MU_RUN_TEST(test_sub_overflow);
+    MU_RUN_TEST(test_sub_past_zero_updates_string);
+
+    /* edge cases */
+    MU_RUN_TEST(test_single_position_wraps);
+    MU_RUN_TEST(test_zero_length_input);
+    MU_RUN_TEST(test_empty_alphabet);
+    MU_RUN_TEST(test_null_alphabet);
 }
 
 
