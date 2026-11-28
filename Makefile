@@ -43,6 +43,11 @@ debug: all
 openmp: CCFLAGS += -fopenmp
 openmp: all
 
+# build the tests with AddressSanitizer + UndefinedBehaviorSanitizer; any
+# sanitizer report makes the test binary exit non-zero (use `make runtests`)
+sanitize: CCFLAGS += -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
+sanitize: test
+
 test: CCFLAGS += -coverage
 test: libraries
 	$(CC) $(STD) $(LIBDIR)/string-lib.o $(TESTDIR)/stringlib_test.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/strlib

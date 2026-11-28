@@ -290,6 +290,7 @@ MU_TEST(test_retouch) {
     mu_assert_int_eq(FS_FILE, fs_identify_path(filepath));
     mu_assert_int_eq(FS_SUCCESS, fs_touch(filepath));
     fs_remove_file(filepath);
+    free(filepath);
 }
 
 MU_TEST(test_touch_fail) {
@@ -534,8 +535,12 @@ MU_TEST(test_combine_filepath) {
     mu_assert_string_eq("./test", tmp);
     fs_combine_filepath_alt(NULL, "./t", tmp);
     mu_assert_string_eq("./t", tmp);
-    fs_combine_filepath_alt(__str_snprintf("./test%ca%c", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR), "foo.txt", tmp);
-    mu_assert_string_eq(__str_snprintf("./test%ca%cfoo.txt", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR), tmp);
+    char* path = __str_snprintf("./test%ca%c", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    char* expected = __str_snprintf("./test%ca%cfoo.txt", FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    fs_combine_filepath_alt(path, "foo.txt", tmp);
+    mu_assert_string_eq(expected, tmp);
+    free(path);
+    free(expected);
 }
 
 /***************************************************************************
