@@ -9,15 +9,15 @@
 #include "queue.h"
 
 
-typedef struct __doubly_linked_list {
+typedef struct __queue_list {
     queue_node* head;
     queue_node* tail;
     size_t elms;
-} doubly_linked_list;
+} queue_list;
 
 
 queue_list_t q_init(void) {
-    queue_list_t q = (queue_list_t)calloc(1, sizeof(doubly_linked_list));
+    queue_list_t q = (queue_list_t)calloc(1, sizeof(queue_list));
     q->head = NULL;
     q->tail = NULL;
     q->elms = 0;

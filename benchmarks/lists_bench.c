@@ -2,8 +2,7 @@
 #include "../src/llist.h"
 #include "../src/dllist.h"
 
-/* Benchmarks for llist and dllist. (queue.h and dllist.h both define
-   `struct __dll_node`, so queue/stack live in queue_stack_bench.c) */
+/* Benchmarks for llist and dllist; queue and stack are in queue_stack_bench.c */
 
 static int value = 42;
 
