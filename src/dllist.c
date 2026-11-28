@@ -121,11 +121,16 @@ void dll_remove_alt(dllist_t l, size_t idx, bool free_data) {
 }
 
 void* dll_remove(dllist_t l, int idx) {
+    if (l->elms == 0)
+        return NULL;
     if (idx < 0 && (idx * -1) >= (int)l->elms)
         return NULL;
 
     if (idx < 0)
         idx = l->elms + idx;
+
+    if (idx >= (int)l->elms)
+        return NULL;
 
     void* data;
     dll_node* ret;
@@ -136,7 +141,7 @@ void* dll_remove(dllist_t l, int idx) {
         ret = l->head;
         l->head = l->head->next;
         l->head->prev = NULL;
-    } else if (idx >= (int)(l->elms - 1)) {
+    } else if (idx == (int)(l->elms - 1)) {
         ret = l->tail;
         l->tail = ret->prev;
         ret->prev->next = NULL;
@@ -144,11 +149,11 @@ void* dll_remove(dllist_t l, int idx) {
         int i;
         if (idx <= (int)l->elms / 2) {
             ret = dll_first_node(l);
-            for (i = 1; i < idx; ++i)
+            for (i = 0; i < idx; ++i)
                 ret = ret->next;
         } else {
             /* start from the tail and go backwards! */
-            int stop = l->elms - idx;
+            int stop = l->elms - 1 - idx;
             ret = dll_last_node(l);
             for (i = 0; i < stop; ++i)
                 ret = ret->prev;
