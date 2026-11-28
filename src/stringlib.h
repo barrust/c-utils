@@ -100,7 +100,11 @@ char* s_concat(const char* s1, const char* s2);
     NOTE:   To use s_append you must call like s1 = s_append(s1, s2) or memory
             will be leaked.
     NOTE:   To ensure that s1 is updated to point to the new location after
-            memory realloc, use s_append_alt(&s1, s2)*/
+            memory realloc, use s_append_alt(&s1, s2)
+    NOTE:   If memory cannot be allocated, NULL is returned and s1 is left
+            unchanged (and still owned by the caller); with
+            s1 = s_append(s1, s2) the original pointer would be lost, so
+            prefer s_append_alt(&s1, s2), which leaves s1 intact on failure */
 char* s_append(char* s1, const char* s2);
 char* s_append_alt(char* (*s1), const char* s2);
 

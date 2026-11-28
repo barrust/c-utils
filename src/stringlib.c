@@ -393,8 +393,13 @@ char* s_append_alt(char* (*s1), const char* s2) {
 char* s_concat(const char* s1, const char* s2) {
     if (s1 == NULL || s2 == NULL)
         return NULL;
-    char* ret = s_duplicate(s1);
-    return s_append(ret, s2);
+    size_t len1 = strlen(s1), len2 = strlen(s2);
+    char* ret = (char*)malloc(len1 + len2 + 1);
+    if (ret == NULL)
+        return NULL;
+    memcpy(ret, s1, len1);
+    memcpy(ret + len1, s2, len2 + 1);  /* includes the '\0' */
+    return ret;
 }
 
 
@@ -415,13 +420,16 @@ int s_cmp_alt(const char* s1, const char* s2, int casesensitive) {
         return strcmp(s1, s2);
     }
 
-    char* t1 = s_duplicate(s1);
-    char* t2 = s_duplicate(s2);
-    int res = strcmp(s_tolower(t1), s_tolower(t2));
-
-    free(t1);
-    free(t2);
-    return res;
+    /* compare character by character; this cannot fail, so it must not
+       allocate (it used to lowercase copies of both strings) */
+    const unsigned char* p1 = (const unsigned char*)s1;
+    const unsigned char* p2 = (const unsigned char*)s2;
+    int diff;
+    while ((diff = tolower(*p1) - tolower(*p2)) == 0 && *p1 != '\0') {
+        ++p1;
+        ++p2;
+    }
+    return diff;
 }
 
 
@@ -459,9 +467,23 @@ char* s_extract_substring_c(const char* s, const char c, size_t length) {
 }
 
 
+/* store `token` as the next split result; on allocation failure (NULL
+   token) free everything collected so far and return 0 */
+static int __split_store(char** results, int* cnt, char* token) {
+    if (token == NULL) {
+        s_free_array_of_strings(results, *cnt);
+        *cnt = 0;
+        return 0;
+    }
+    results[(*cnt)++] = token;
+    return 1;
+}
+
+
 char** s_split_string_c(const char* s, const char c, int* num) {
     if (s == NULL || num == NULL)
         return NULL;
+    *num = 0;  /* also the result on failure */
 
     int max_size = s_find_cnt(s, c);
     char** results = (char**)calloc(max_size + 1, sizeof(char*));  /* will be cut down for empty lines... */
@@ -477,12 +499,13 @@ char** s_split_string_c(const char* s, const char c, int* num) {
             len = s_find(++loc, c);
             continue;
         }
-        results[cnt++] = s_extract_substring(loc, 0, len);
+        if (!__split_store(results, &cnt, s_extract_substring(loc, 0, len)))
+            return NULL;
         loc += len + 1;
         len = s_find(loc, c);
     }
-    if (loc[0] != '\0')
-        results[cnt++] = s_duplicate(loc);
+    if (loc[0] != '\0' && !__split_store(results, &cnt, s_duplicate(loc)))
+        return NULL;
     *num = cnt;
 
     /* realloc to 0 bytes may free `results` and return NULL; keep the
@@ -499,6 +522,7 @@ char** s_split_string_c(const char* s, const char c, int* num) {
 char** s_split_string_str(const char* s, const char* sub, int* num) {
     if (s == NULL || sub == NULL || num == NULL)
         return NULL;
+    *num = 0;  /* also the result on failure */
 
     int max_size = s_find_cnt_str(s, sub);
     char** results = (char**)calloc(max_size + 1, sizeof(char*));  /* will be cut down for empty lines... */
@@ -518,12 +542,13 @@ char** s_split_string_str(const char* s, const char* sub, int* num) {
             len = s_find_str(loc, sub);
             continue;
         }
-        results[cnt++] = s_extract_substring(loc, 0, len);
+        if (!__split_store(results, &cnt, s_extract_substring(loc, 0, len)))
+            return NULL;
         loc += len + sub_len;
         len = s_find_str(loc, sub);
     }
-    if (loc[0] != '\0')
-        results[cnt++] = s_duplicate(loc);
+    if (loc[0] != '\0' && !__split_store(results, &cnt, s_duplicate(loc)))
+        return NULL;
     *num = cnt;
 
     /* realloc to 0 bytes may free `results` and return NULL; keep the
@@ -540,6 +565,7 @@ char** s_split_string_str(const char* s, const char* sub, int* num) {
 char** s_split_string_any(const char* s, const char* s2, int* num) {
     if (s == NULL || num == NULL)
         return NULL;
+    *num = 0;  /* also the result on failure */
 
     const char* find;
     if (s2 == NULL)
@@ -560,12 +586,13 @@ char** s_split_string_any(const char* s, const char* s2, int* num) {
             len = s_find_any(++loc, find);
             continue;
         }
-        results[cnt++] = s_extract_substring(loc, 0, len);
+        if (!__split_store(results, &cnt, s_extract_substring(loc, 0, len)))
+            return NULL;
         loc += len + 1;
         len = s_find_any(loc, find);
     }
-    if (loc[0] != '\0')
-        results[cnt++] = s_duplicate(loc);
+    if (loc[0] != '\0' && !__split_store(results, &cnt, s_duplicate(loc)))
+        return NULL;
     *num = cnt;
 
     /* realloc to 0 bytes may free `results` and return NULL; keep the
