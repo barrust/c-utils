@@ -74,6 +74,19 @@ examples: libraries
 	$(CC) $(STD) $(LIBDIR)/graph-lib.o $(EXAMPLEDIR)/graph_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_graph
 	$(CC) $(STD) $(LIBDIR)/permutations-lib.o $(EXAMPLEDIR)/permutations_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_permutations
 
+# Build (with optimizations) and run the benchmarks in ./benchmarks
+BENCHDIR=benchmarks
+BENCHFLAGS=-O2
+bench:
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/stringlib_bench.c $(SRCDIR)/stringlib.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_stringlib
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/lists_bench.c $(SRCDIR)/llist.c $(SRCDIR)/dllist.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_lists
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/queue_stack_bench.c $(SRCDIR)/queue.c $(SRCDIR)/stack.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_queue_stack
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/bitarray_bench.c $(SRCDIR)/bitarray.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_bitarray
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/graph_bench.c $(SRCDIR)/graph.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_graph
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/permutations_bench.c $(SRCDIR)/permutations.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_permutations
+	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/fileutils_bench.c $(SRCDIR)/fileutils.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_fileutils
+	@ for b in stringlib lists queue_stack bitarray graph permutations fileutils; do $(CURDIR)/$(DISTDIR)/bench_$$b || exit 1; done
+
 runtests:
 	@ if [ -f "$(CURDIR)/$(DISTDIR)/fileutils" ]; then $(CURDIR)/$(DISTDIR)/fileutils; fi
 	@ if [ -f "$(CURDIR)/$(DISTDIR)/bitarray" ]; then $(CURDIR)/$(DISTDIR)/bitarray; fi

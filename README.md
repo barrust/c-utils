@@ -41,6 +41,8 @@ To check for memory errors and undefined behavior, build the tests with AddressS
 
 To build and run the Windows tests from macOS or Linux, use `make docker-windows` (requires Docker). It cross-compiles with MinGW-w64 and runs the tests under Wine; use `make docker-windows TESTS="fileutils graph"` to run a subset. Wine is close to, but not the same as, real Windows (e.g., symlink and permission behavior differ).
 
+Benchmarks for each library live in `./benchmarks`; build (with `-O2`) and run them all with `make bench`.
+
 #### Issues
 
 If an unexpected outcome occurs, please submit an [issue on github](https://github.com/barrust/c-utils/issues). Please also provide a ***minimal code example*** that encapsulates the error.
