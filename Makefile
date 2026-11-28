@@ -127,6 +127,13 @@ windows-examples: windows-libraries
 	$(CC) $(STD) -D_WIN32 $(LIBDIR)/graph-lib.o $(EXAMPLEDIR)/graph_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_graph.exe
 	$(CC) $(STD) -D_WIN32 $(LIBDIR)/permutations-lib.o $(EXAMPLEDIR)/permutations_example.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/ex_permutations.exe
 
+# Build and run the Windows tests under Wine in Docker (works from macOS/Linux).
+# Pass TESTS="fileutils graph" to run a subset.
+DOCKER_WINDOWS_IMAGE=c-utils-windows
+docker-windows:
+	docker build --platform linux/amd64 -t $(DOCKER_WINDOWS_IMAGE) docker/windows
+	docker run --rm --platform linux/amd64 -v "$(CURDIR)":/src:ro $(DOCKER_WINDOWS_IMAGE) $(TESTS)
+
 windows-runtests:
 	@ if [ -f "$(CURDIR)/$(DISTDIR)/fileutils.exe" ]; then $(CURDIR)/$(DISTDIR)/fileutils.exe; fi
 	@ if [ -f "$(CURDIR)/$(DISTDIR)/bitarray.exe" ]; then $(CURDIR)/$(DISTDIR)/bitarray.exe; fi

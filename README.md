@@ -35,7 +35,11 @@ If there are other commonly used code or data-structures that should be added, p
 
 Unit tests are provided using the [minunit](#minunit) library. Each function is, **hopefully**, fully covered. Any help in getting as close to 100% coverage would be much appreciated!
 
-To run the unit-test suite, simply compile the test files using the provided `Makefile` with the command `make test`. Then you can execute the tests using the executables `./dist/bitarray`, `./dist/strlib`, `./dist/fileutils`, `./dist/graph`, `./dist/llist`, `./dist/dllist`, `./dist/stack`, `./dist/queue`, `./dist/permutations`, `./dist/minunit`, or `./dist/timing`.
+To run the unit-test suite, simply compile the test files using the provided `Makefile` with the command `make test`. Then you can execute the tests using the executables `./dist/bitarray`, `./dist/strlib`, `./dist/fileutils`, `./dist/graph`, `./dist/llist`, `./dist/dllist`, `./dist/stack`, `./dist/queue`, `./dist/permutations`, `./dist/minunit`, or `./dist/timing`. `make runtests` runs the library test suites.
+
+To check for memory errors and undefined behavior, build the tests with AddressSanitizer and UndefinedBehaviorSanitizer using `make sanitize` and then run `make runtests`; any sanitizer report fails the run.
+
+To build and run the Windows tests from macOS or Linux, use `make docker-windows` (requires Docker). It cross-compiles with MinGW-w64 and runs the tests under Wine; use `make docker-windows TESTS="fileutils graph"` to run a subset. Wine is close to, but not the same as, real Windows (e.g., symlink and permission behavior differ).
 
 #### Issues
 
