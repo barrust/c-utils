@@ -683,6 +683,7 @@ void cleanup_test_directory(void) {
         "test",
         "test-rec",
         "empty-dir",
+        "long-dir",
         NULL
     };
 
@@ -923,6 +924,44 @@ MU_TEST(test_dir_t_empty_dir) {
     free(path);
 }
 
+MU_TEST(test_dir_t_long_path) {
+    /* d_update_list used to build each entry's path in a fixed 2048 byte
+       buffer; build a tree whose paths are longer than that (only possible
+       where PATH_MAX allows it, e.g. Linux) */
+    char* base = __str_snprintf("%s%clong-dir", test_dir, FS_PATH_SEPARATOR);
+    fs_rmdir_alt(base, true);
+    fs_mkdir(base, false);
+    char segment[201];
+    memset(segment, 'L', 200);
+    segment[200] = '\0';
+
+    char* cur = __str_duplicate(base);
+    while (strlen(cur) < 2300) {
+        char* next = __str_snprintf("%s%c%s", cur, FS_PATH_SEPARATOR, segment);
+        if (fs_mkdir(next, false) != FS_SUCCESS) {  /* hit the platform's path limit */
+            free(next);
+            break;
+        }
+        free(cur);
+        cur = next;
+    }
+
+    if (strlen(cur) >= 2300) {
+        char* parent = __str_extract_substring(cur, 0, strlen(cur) - 201);
+        dir_t d = d_init(parent);
+        mu_assert_not_null(d);
+        mu_assert_int_eq(1, d_num_items(d));
+        mu_assert_int_eq(1, d_num_dirs(d));
+        mu_assert_string_eq(cur, d_items_full_path(d)[0]);
+        d_free(d);
+        free(parent);
+    }
+
+    fs_rmdir_alt(base, true);
+    free(cur);
+    free(base);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -1013,6 +1052,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_file_t_no_lines);
     MU_RUN_TEST(test_file_t_init_null);
     MU_RUN_TEST(test_dir_t_empty_dir);
+    MU_RUN_TEST(test_dir_t_long_path);
 }
 
 
