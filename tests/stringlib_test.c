@@ -721,6 +721,44 @@ MU_TEST(test_snprintf_format_error) {
     free(res);
 }
 
+MU_TEST(test_cmp_alt_ordering) {
+    /* the case-insensitive compare skips identical bytes; the order must still
+       be that of the lowercased strings */
+    mu_assert(s_cmp_alt("Hello World", "hello world", CASE_INSENSITIVE) == 0, "differ only by case");
+    mu_assert(s_cmp_alt("abcD", "ABCe", CASE_INSENSITIVE) < 0, "d < e after equal prefix");
+    mu_assert(s_cmp_alt("abcE", "ABCd", CASE_INSENSITIVE) > 0, "e > d after equal prefix");
+    mu_assert(s_cmp_alt("ab", "ABC", CASE_INSENSITIVE) < 0, "prefix sorts first");
+    mu_assert(s_cmp_alt("ABC", "ab", CASE_INSENSITIVE) > 0, "longer sorts last");
+    mu_assert(s_cmp_alt("a_", "A[", CASE_INSENSITIVE) > 0, "'_' > '[' (compared as lowercase)");
+    mu_assert(s_cmp_alt("caf\xC3\xA9", "CAF\xC3\xA9", CASE_INSENSITIVE) == 0, "equal non-ASCII bytes");
+}
+
+MU_TEST(test_unwanted_chars_high_bytes) {
+    /* bytes >= 0x80 index the lookup table as unsigned values */
+    char* str = s_duplicate("a\xC3\xA9" "b\xFF" "c");  /* split so \xA9b isn't read as one escape */
+    s_replace_unwanted_chars(str, "\xFF", '_');
+    mu_assert_string_eq("a\xC3\xA9" "b_c", str);
+    s_remove_unwanted_chars(str, "\xC3\xA9_");
+    mu_assert_string_eq("abc", str);
+    free(str);
+}
+
+MU_TEST(test_split_large_input) {
+    /* splitting used to be quadratic in the input size */
+    size_t n = 200000, i;
+    char* big = (char*)malloc(n * 4 + 1);
+    for (i = 0; i < n; ++i)
+        memcpy(big + i * 4, "abc,", 4);
+    big[n * 4] = '\0';
+    int num = 0;
+    char** res = s_split_string_c(big, ',', &num);
+    mu_assert_int_eq((int)n, num);
+    mu_assert_string_eq("abc", res[0]);
+    mu_assert_string_eq("abc", res[num - 1]);
+    s_free_array_of_strings(res, num);
+    free(big);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -810,6 +848,9 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_non_ascii_bytes);
     MU_RUN_TEST(test_find_null_char);
     MU_RUN_TEST(test_snprintf_format_error);
+    MU_RUN_TEST(test_cmp_alt_ordering);
+    MU_RUN_TEST(test_unwanted_chars_high_bytes);
+    MU_RUN_TEST(test_split_large_input);
 }
 
 

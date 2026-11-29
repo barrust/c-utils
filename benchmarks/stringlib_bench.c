@@ -42,25 +42,18 @@ int main(void) {
     BENCH("s_find_cnt_str", TEXT_LEN, bench_sink += s_find_cnt_str(text, "ab"));
     BENCH("s_find_cnt_any", TEXT_LEN, bench_sink += s_find_cnt_any(text, ",.;"));
 
-    /* splitting: each token is extracted with s_extract_substring, which calls
-       strlen() on the rest of the string, so splitting is O(n^2); use a 2 MB
-       slice to keep the run short */
+    /* splitting */
     {
         int num = 0;
         char** parts;
-        size_t split_len = 2 * 1024 * 1024;
-        char* slice = (char*)malloc(split_len + 1);
-        memcpy(slice, text, split_len);
-        slice[split_len] = '\0';
-        BENCH("s_split_string_c", split_len,
-              parts = s_split_string_c(slice, ',', &num));
+        BENCH("s_split_string_c", TEXT_LEN,
+              parts = s_split_string_c(text, ',', &num));
         bench_sink += num;
         s_free_array_of_strings(parts, num);
-        BENCH("s_split_string_any (whitespace)", split_len,
-              parts = s_split_string_any(slice, NULL, &num));
+        BENCH("s_split_string_any (whitespace)", TEXT_LEN,
+              parts = s_split_string_any(text, NULL, &num));
         bench_sink += num;
         s_free_array_of_strings(parts, num);
-        free(slice);
     }
 
     /* repeated appends: each call does strlen(s1) + realloc */
