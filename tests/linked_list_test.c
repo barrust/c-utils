@@ -276,6 +276,48 @@ MU_TEST(test_free_null) {
     mu_check(1);
 }
 
+MU_TEST(test_tail_kept_in_sync) {
+    /* appending uses the tail pointer: mix every insert / remove position
+       and check that appends always land at the end */
+    int v[20], i;
+    for (i = 0; i < 20; i++)
+        v[i] = i;
+    llist_t q = ll_init();
+    ll_append(q, &v[0]);            /* 0 */
+    ll_remove(q, 0);                /* empty: tail must reset */
+    ll_append(q, &v[1]);            /* 1 */
+    ll_insert(q, &v[2], 0);         /* 2 1 */
+    ll_insert(q, &v[3], 2);         /* 2 1 3   (insert at the end by index) */
+    ll_append(q, &v[4]);            /* 2 1 3 4 */
+    ll_remove(q, 3);                /* 2 1 3   (remove the tail) */
+    ll_append(q, &v[5]);            /* 2 1 3 5 */
+    ll_insert(q, &v[6], 1);         /* 2 6 1 3 5 */
+    ll_remove(q, 4);                /* 2 6 1 3 */
+    ll_remove(q, 0);                /* 6 1 3 */
+    ll_append(q, &v[7]);            /* 6 1 3 7 */
+    int expected[] = {6, 1, 3, 7};
+    mu_assert_int_eq(4, ll_num_elements(q));
+    ll_node* n = ll_first_node(q);
+    for (i = 0; i < 4; i++) {
+        mu_assert_int_eq(expected[i], *(int*)n->data);
+        n = n->next;
+    }
+    mu_assert_null(n);
+    ll_free(q);
+}
+
+MU_TEST(test_append_many) {
+    /* used to walk the whole list for every append (quadratic) */
+    llist_t q = ll_init();
+    int v = 1;
+    size_t i, ok = 0;
+    for (i = 0; i < 200000; i++)
+        ok += ll_append(q, &v) == LL_SUCCESS;
+    mu_assert_int_eq(200000, ok);
+    mu_assert_int_eq(200000, ll_num_elements(q));
+    ll_free(q);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -305,6 +347,8 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_remove_final_element);
     MU_RUN_TEST(test_remove_error);
     MU_RUN_TEST(test_free_null);
+    MU_RUN_TEST(test_tail_kept_in_sync);
+    MU_RUN_TEST(test_append_many);
 }
 
 

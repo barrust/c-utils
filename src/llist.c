@@ -11,6 +11,7 @@
 
 typedef struct __linked_list {
     ll_node* head;
+    ll_node* tail;  /* last node, so appending doesn't walk the list */
     size_t elms;
 } linked_list;
 
@@ -20,6 +21,7 @@ llist_t ll_init(void) {
     if (l == NULL)
         return NULL;
     l->head = NULL;
+    l->tail = NULL;
     l->elms = 0;
     return l;
 }
@@ -42,6 +44,7 @@ void ll_free_alt(llist_t l, bool free_data) {
     }
 
     l->head = NULL;
+    l->tail = NULL;
     l->elms = 0;
     free(l);
 }
@@ -71,6 +74,11 @@ int ll_insert(llist_t l, void* data, size_t idx) {
     if (l->elms == 0 || idx == 0) {
         t->next = l->head;
         l->head = t;
+        if (l->tail == NULL)
+            l->tail = t;
+    } else if (idx >= l->elms) {  /* append: no need to walk the list */
+        l->tail->next = t;
+        l->tail = t;
     } else {
         ll_node* n = l->head;
         size_t i = 0;
@@ -81,6 +89,8 @@ int ll_insert(llist_t l, void* data, size_t idx) {
         }
         t->next = n->next;
         n->next = t;
+        if (t->next == NULL)
+            l->tail = t;
     }
 
     ++(l->elms);
@@ -94,6 +104,8 @@ void* ll_remove(llist_t l, size_t idx) {
     ll_node* ret = l->head;
     if (idx == 0) {
         l->head = ret->next;
+        if (l->head == NULL)
+            l->tail = NULL;
     } else {
         ll_node* t = NULL;
         size_t i;
@@ -104,6 +116,8 @@ void* ll_remove(llist_t l, size_t idx) {
         /* update the trailing "next" */
         if (t != NULL)
             t->next = ret->next;
+        if (ret == l->tail)
+            l->tail = t;
     }
 
     void* data = ret->data;
