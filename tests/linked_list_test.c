@@ -270,6 +270,12 @@ MU_TEST(test_remove_error) {
     mu_assert_null(res);
 }
 
+MU_TEST(test_free_null) {
+    ll_free(NULL);  /* like free(NULL), a no-op */
+    ll_free_alt(NULL, true);
+    mu_check(1);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -298,6 +304,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_remove_alt);
     MU_RUN_TEST(test_remove_final_element);
     MU_RUN_TEST(test_remove_error);
+    MU_RUN_TEST(test_free_null);
 }
 
 
