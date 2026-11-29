@@ -31,6 +31,8 @@ void q_free(queue_list_t q) {
 }
 
 void q_free_alt(queue_list_t q, bool free_data) {
+    if (q == NULL)
+        return;
     queue_node* n = q->head;
     while (n != NULL) {
         if (free_data == true)
