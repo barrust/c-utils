@@ -83,6 +83,7 @@ static char*   __fs_realpath(const char* path);
 static char*   __fs_absolute_path(const char* path);
 static size_t  __fs_root_length(const char* path);
 static char*   __fs_getcwd(char* buf, size_t size);
+static int     __fs_stat(const char* path, struct stat* stats);
 static int     __fs_is_symlink(const char* path);
 static int     __fs_mkdir(const char* path, mode_t mode);
 static int     __fs_rmdir(const char* path);
@@ -118,7 +119,7 @@ int fs_identify_path(const char* path) {
 
     errno = 0;
     struct stat stats;
-    int res = stat(check, &stats);
+    int res = __fs_stat(check, &stats);
     free(heap_path);
     if (res == -1) {
         if (errno == ENOENT)
@@ -273,7 +274,7 @@ int fs_mkdir_alt(const char* path, bool recursive, mode_t mode) {
 
     errno = 0;
     struct stat stats;
-    if (stat(path, &stats) != -1) {
+    if (__fs_stat(path, &stats) != -1) {
         return FS_EXISTS;
     }
 
@@ -375,7 +376,7 @@ int fs_get_raw_mode(const char* path) {
     if (path == NULL)
         return FS_NOT_VALID;
     struct stat stats;
-    if (stat(path, &stats) == -1) {
+    if (__fs_stat(path, &stats) == -1) {
         if (errno == ENOENT)
             return FS_NO_EXISTS;
         return FS_FAILURE;
@@ -456,7 +457,7 @@ file_t f_init(const char* filepath) {
         return NULL;
     errno = 0;
     struct stat stats;
-    if (stat(filepath, &stats) == -1) {
+    if (__fs_stat(filepath, &stats) == -1) {
         /*__print_out_stat_errno(errno); */
         return NULL;
     }
@@ -587,7 +588,7 @@ const char* f_read_file(file_t f) {
 
     /* the file may have changed size since f_init */
     struct stat stats;
-    if (stat(f->absolute_path, &stats) == 0)
+    if (__fs_stat(f->absolute_path, &stats) == 0)
         f->filesize = stats.st_size;
 
     f->buffer = (char*)calloc(f->filesize + 1, sizeof(char));
@@ -1080,6 +1081,31 @@ static size_t __fs_root_length(const char* path) {
         return __IS_SEP(path[2]) ? 3 : 2;
 #endif
     return __IS_SEP(path[0]) ? 1 : 0;
+}
+
+/*  stat() that follows symlinks on every platform. Windows' CRT stat reports
+    a symlink's own size (0) rather than its target's, so for a symlink to a
+    file, get the details from the target by opening it (which follows the
+    link). */
+static int __fs_stat(const char* path, struct stat* stats) {
+#if FS_WINDOWS
+    int res = stat(path, stats);
+    if (res != 0)
+        return res;
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        int fd = _open(path, _O_RDONLY | _O_BINARY);
+        if (fd != -1) {
+            struct stat target;
+            if (fstat(fd, &target) == 0)
+                *stats = target;
+            _close(fd);
+        }
+    }
+    return 0;
+#else
+    return stat(path, stats);
+#endif
 }
 
 static char* __fs_getcwd(char* buf, size_t size) {
