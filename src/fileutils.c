@@ -11,60 +11,30 @@
 #include <errno.h>
 #include "fileutils.h"
 
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
+/*  Platform specifics live in the "platform layer" at the end of this file
+    (__fs_* functions); everything else is written against those. */
+#if FS_WINDOWS
     #include <windows.h>
     #include <io.h>
-    #include <direct.h>     /* _mkdir */
-    #define mkdir(path, mode) _mkdir(path)
-    #define rmdir(path) _rmdir(path)
-    #define getcwd(buf, size) _getcwd(buf, size)
-    /* Windows doesn't have lstat, so we'll use stat for most cases */
-    #define lstat stat
+    #include <direct.h>     /* _mkdir, _rmdir, _getcwd */
 
     /* Define constants if not available on older Windows versions */
     #ifndef IO_REPARSE_TAG_SYMLINK
     #define IO_REPARSE_TAG_SYMLINK 0xA000000C
     #endif
-
-    /* realpath wrapper for Windows - _fullpath has different parameter order and behavior */
-    static char* __realpath_wrapper(const char* path, char* resolved) {
-        (void)resolved; /* unused parameter */
-        char* result = _fullpath(NULL, path, _MAX_PATH);
-        if (result != NULL) {
-            /* Remove trailing path separator to match POSIX behavior */
-            int len = strlen(result);
-            if (len > 1 && (result[len - 1] == '\\' || result[len - 1] == '/')) {
-                result[len - 1] = '\0';
-            }
-        }
-        return result;
-    }
-    #define realpath(path, resolved) __realpath_wrapper(path, resolved)
-
-    /* Windows-specific symlink detection function */
-    static int __windows_is_symlink(const char* path) {
-        if (path == NULL)
-            return FS_FAILURE;
-
-        DWORD attrs = GetFileAttributesA(path);
-        if (attrs == INVALID_FILE_ATTRIBUTES)
-            return FS_FAILURE;
-
-        if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
-            /* Additional check to distinguish symlinks from other reparse points */
-            WIN32_FIND_DATAA findData;
-            HANDLE hFind = FindFirstFileA(path, &findData);
-            if (hFind != INVALID_HANDLE_VALUE) {
-                FindClose(hFind);
-                if (findData.dwReserved0 == IO_REPARSE_TAG_SYMLINK)
-                    return FS_SUCCESS;
-            }
-        }
-        return FS_FAILURE;
-    }
 #else
-    #include <unistd.h>         /* getcwd */
+    #include <unistd.h>     /* getcwd */
     #include <dirent.h>
+#endif
+
+/*  Path separators: Windows accepts both '\\' and '/', other platforms '/'.
+    FS_PATH_SEPARATOR is still what this library writes. */
+#if FS_WINDOWS
+    #define __IS_SEP(c)     ((c) == '\\' || (c) == '/')
+    #define __SEPS          "\\/"
+#else
+    #define __IS_SEP(c)     ((c) == '/')
+    #define __SEPS          "/"
 #endif
 
 
@@ -107,7 +77,13 @@ static void    __parse_file_info(const char* full_filepath, char** filepath, cha
 static void    __free_double_array(char** arr, size_t num_elms);
 static int     __cmp_str(const void* a, const void* b);
 static char*   __clean_path(const char* path);
-/* wrapper functions for windows and posix systems support */
+static int     __find_last_sep(const char* s);
+/* platform layer: wrapper functions for windows and posix systems support */
+static char*   __fs_realpath(const char* path);
+static char*   __fs_absolute_path(const char* path);
+static size_t  __fs_root_length(const char* path);
+static char*   __fs_getcwd(char* buf, size_t size);
+static int     __fs_is_symlink(const char* path);
 static int     __fs_mkdir(const char* path, mode_t mode);
 static int     __fs_rmdir(const char* path);
 static char**  __fs_list_dir(const char* path, int* elms);
@@ -125,10 +101,11 @@ int fs_identify_path(const char* path) {
     char* heap_path = NULL;
     const char* check = path;
     size_t len = strlen(path);
-    if (len > 1 && path[len - 1] == FS_PATH_SEPARATOR) {
+    size_t root = __fs_root_length(path);
+    if (len > root && len > 1 && __IS_SEP(path[len - 1])) {
         if (len < sizeof(buf)) {
             memcpy(buf, path, len + 1);
-            while (len > 1 && buf[len - 1] == FS_PATH_SEPARATOR)
+            while (len > root && len > 1 && __IS_SEP(buf[len - 1]))
                 buf[--len] = '\0';
             check = buf;
         } else {
@@ -160,78 +137,15 @@ int fs_is_symlink(const char* path) {
     if (path == NULL)
         return FS_FAILURE;
 
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-    return __windows_is_symlink(path);
-#else
-    struct stat stats;
-    if (lstat(path, &stats) == -1)
-        return FS_FAILURE;  /* doesn't exist or can't be checked: not a (usable) symlink */
-    if (S_ISLNK(stats.st_mode) != 0)
-        return FS_SUCCESS;
-    return FS_FAILURE;
-#endif
+    return __fs_is_symlink(path);
 }
 
 char* fs_resolve_path(const char* path) {
     if (path == NULL)
         return NULL;
-    else if (path[0] == '.' && strlen(path) == 1)
+    if (path[0] == '\0' || (path[0] == '.' && path[1] == '\0'))
         return fs_cwd();
-    #if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-    // special case for Windows where the path is ./
-    else if (strlen(path) == 2 && path[1] == '/')
-        return fs_cwd();
-    #endif
-
-    char* new_path = NULL;
-    char* tmp = __str_duplicate(path);
-    if (tmp == NULL)
-        return NULL;
-
-    /* walk back from the last FS_PATH_SEPARATOR until a prefix resolves, then
-       append the (possibly not yet existing) remainder to it */
-    int pos = __str_find_reverse(tmp, FS_PATH_SEPARATOR);
-    while (pos != -1) {
-        tmp[pos] = '\0';
-        char* p;
-        if (pos == 0) {
-            /* the prefix is the root itself; realpath("") fails */
-            const char root[2] = {FS_PATH_SEPARATOR, '\0'};
-            p = realpath(root, NULL);
-        } else {
-            p = realpath(tmp, NULL);
-        }
-        if (p != NULL) {
-            new_path = fs_combine_filepath(p, tmp + pos + 1);
-            free(p);
-            break;
-        }
-        int tmp_pos = __str_find_reverse(tmp, FS_PATH_SEPARATOR);
-        tmp[pos] = FS_PATH_SEPARATOR;
-        pos = tmp_pos;
-    }
-    free(tmp);
-
-    /* nothing resolved: a relative path whose first component does not exist
-       (or has no FS_PATH_SEPARATOR at all), so it is relative to the cwd */
-    if (new_path == NULL) {
-        if (path[0] == FS_PATH_SEPARATOR)
-            return NULL;  /* could not even resolve the root */
-        char* cwd = fs_cwd();
-        if (cwd == NULL)
-            return NULL;
-        new_path = fs_combine_filepath(cwd, path);
-        free(cwd);
-        if (new_path == NULL)
-            return NULL;
-    }
-
-    /* ensure no trailing FS_PATH_SEPARATOR */
-    size_t len = strlen(new_path);
-    if (len > 1 && new_path[len - 1] == FS_PATH_SEPARATOR)
-        new_path[len - 1] = '\0';
-
-    return new_path;
+    return __fs_absolute_path(path);
 }
 
 char* fs_combine_filepath(const char* path, const char* filename) {
@@ -266,7 +180,7 @@ char* fs_combine_filepath_alt(const char* path, const char* filename, char* res)
     }
 
     strcpy(res, path);
-    if (res[p_len - 1] == FS_PATH_SEPARATOR) {
+    if (__IS_SEP(res[p_len - 1])) {
         --p_len;
     }
     res[p_len] = FS_PATH_SEPARATOR;
@@ -281,7 +195,7 @@ char* fs_cwd(void) {
     if (buf == NULL)
         return NULL;
     errno = 0;
-    while (getcwd(buf, malsize) == NULL) {
+    while (__fs_getcwd(buf, malsize) == NULL) {
         if (errno != ERANGE) {  /* a real error, not just a small buffer */
             free(buf);
             return NULL;
@@ -384,15 +298,18 @@ int fs_mkdir_alt(const char* path, bool recursive, mode_t mode) {
     new_path = tmp;
     tmp = NULL;
 
+    /* create each prefix in turn, starting after the root ("/" or "C:\\") */
+    size_t root = __fs_root_length(new_path);
     char* p;
-    for (p = strchr(new_path + 1, FS_PATH_SEPARATOR); p != NULL; p = strchr(p + 1, FS_PATH_SEPARATOR)) {
+    for (p = strpbrk(new_path + (root > 0 ? root : 1), __SEPS); p != NULL; p = strpbrk(p + 1, __SEPS)) {
+        char sep = *p;
         *p = '\0';
         int res = __fs_mkdir(new_path, mode);
+        *p = sep;
         if (res == FS_FAILURE) {
             free(new_path);
             return FS_FAILURE;
         }
-        *p = FS_PATH_SEPARATOR;
     }
     free(new_path);
     return FS_SUCCESS;
@@ -564,7 +481,7 @@ file_t f_init(const char* filepath) {
 
     char* path = NULL;
     __parse_file_info(filepath, &path, &f->filename);
-    f->basepath = path == NULL ? NULL : realpath(path, NULL);
+    f->basepath = path == NULL ? NULL : __fs_realpath(path);
     free(path);
     if (f->basepath == NULL || f->filename == NULL) {
         f_free(f);
@@ -913,129 +830,6 @@ char** d_dirs_full_path(dir_t d) {
 /*******************************************************************************
 *   PRIVATE FUNCTIONS
 *******************************************************************************/
-static int __fs_mkdir(const char* path, mode_t mode) {
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-    (void)mode; /* unused parameter on Windows */
-#endif
-    errno = 0;
-    int res = mkdir(path, mode);
-    if (res == -1) {
-        if (errno != EEXIST) {
-            return FS_FAILURE;
-        }
-    }
-    return FS_EXISTS;
-}
-
-static int __fs_rmdir(const char* path) {
-    errno = 0;
-    int res = rmdir(path);
-    if (res == -1) {
-        if (errno == EEXIST || errno == ENOTEMPTY)
-            return FS_NOT_EMPTY;
-        return FS_FAILURE;
-    }
-    return FS_SUCCESS;
-}
-
-static char** __fs_list_dir(const char* path, int* elms) {
-    int growth_num = 10;
-    int cur_size = growth_num;
-    char** paths = (char**)calloc(cur_size, sizeof(char*));
-    *elms = 0;
-    if (paths == NULL)
-        return NULL;
-    bool failed = false;  /* a listing is all or nothing */
-
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-    WIN32_FIND_DATA findFileData;
-    HANDLE hFind;
-    char search_path[MAX_PATH];
-    snprintf(search_path, MAX_PATH, "%s\\*", path);
-
-    hFind = FindFirstFile(search_path, &findFileData);
-    int el_num = 0;
-    if (hFind == INVALID_HANDLE_VALUE) {
-        failed = true;  /* even an empty directory lists "." */
-    } else {
-        do {
-            /* need to skip "." and ".." */
-            int item_len = strlen(findFileData.cFileName);
-            if (item_len == 1 && findFileData.cFileName[0] == '.')
-                continue;
-            else if (item_len == 2 && strcmp(findFileData.cFileName, "..") == 0)
-                continue;
-            char* name = __str_duplicate(findFileData.cFileName);
-            if (name == NULL) {
-                failed = true;
-                break;
-            }
-            paths[el_num++] = name;
-
-            if (el_num == cur_size) {
-                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
-                if (tmp == NULL) {
-                    failed = true;
-                    break;
-                }
-                cur_size += growth_num;
-                paths = tmp;
-            }
-        } while (FindNextFile(hFind, &findFileData) != 0);
-        FindClose(hFind);
-    }
-#else
-    DIR *d;
-    d = opendir(path);
-    int el_num = 0;
-    if (d == NULL) {
-        failed = true;  /* can't be read: an error, not an empty listing */
-    } else {
-        const struct dirent *dir;
-        while ((dir = readdir(d)) != NULL) {
-            /* need to skip "." and ".." */
-            int item_len = strlen(dir->d_name);
-            if (item_len == 1 && dir->d_name[0] == '.')
-                continue;
-            else if (item_len == 2 && strcmp(dir->d_name, "..") == 0)
-                continue;
-            char* name = __str_duplicate(dir->d_name);
-            if (name == NULL) {
-                failed = true;
-                break;
-            }
-            paths[el_num++] = name;
-
-            if (el_num == cur_size) {
-                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
-                if (tmp == NULL) {
-                    failed = true;
-                    break;
-                }
-                cur_size += growth_num;
-                paths = tmp;
-            }
-        }
-        closedir(d);
-    }
-#endif
-
-    if (failed) {
-        __free_double_array(paths, el_num);
-        return NULL;
-    }
-
-    /* shrink to fit; realloc to 0 bytes may free `paths` and return NULL */
-    if (el_num > 0 && cur_size != el_num) {
-        char** tmp = (char**)realloc(paths, sizeof(char*) * el_num);
-        if (tmp != NULL)
-            paths = tmp;
-    }
-    *elms = el_num;
-    qsort(paths, el_num, sizeof(const char*), __cmp_str);
-    return paths;
-}
-
 static char* __str_duplicate(const char* s) {
     size_t len = strlen(s);
     char* buf = (char*)malloc((len + 1) * sizeof(char));
@@ -1051,6 +845,16 @@ static int __str_find_reverse(const char* s, const char c) {
     if (loc == NULL)
         return -1;
     return loc - s;
+}
+
+/* index of the last path separator ('/' or, on Windows, '\\' too); -1 if none */
+static int __find_last_sep(const char* s) {
+    int i, res = -1;
+    for (i = 0; s[i] != '\0'; ++i) {
+        if (__IS_SEP(s[i]))
+            res = i;
+    }
+    return res;
 }
 
 static char* __str_extract_substring(const char* s, size_t start, size_t length) {
@@ -1144,16 +948,16 @@ static void __parse_file_info(const char* full_filepath, char** filepath, char**
 
     int pathlen = strlen(full_filepath);
 
-    int slash_loc = __str_find_reverse(full_filepath, FS_PATH_SEPARATOR);
+    int slash_loc = __find_last_sep(full_filepath);
     if (slash_loc == -1) {
         (*filepath) = __str_duplicate(".");
         (*filename) = __str_duplicate(full_filepath);
         return;
     }
 
-    if (slash_loc == 0) {  /* file directly under the root; keep the root */
-        const char root[2] = {FS_PATH_SEPARATOR, '\0'};
-        *filepath = __str_duplicate(root);
+    if ((size_t)slash_loc < __fs_root_length(full_filepath)) {
+        /* file directly under the root ("/" or "C:\\"): keep the root's separator */
+        *filepath = __str_extract_substring(full_filepath, 0, slash_loc + 1);
     } else {
         *filepath = __str_extract_substring(full_filepath, 0, slash_loc);
     }
@@ -1175,10 +979,283 @@ static char* __clean_path(const char* path) {
 
     int len = strlen(clean_path);
     // Remove trailing separators, but keep at least one character (for root "/" case)
-    while (len > 1 && clean_path[len - 1] == FS_PATH_SEPARATOR) {
+    int root = (int)__fs_root_length(clean_path);
+    while (len > 1 && len > root && __IS_SEP(clean_path[len - 1])) {
         clean_path[len - 1] = '\0';
         len--;
     }
 
     return clean_path;
+}
+
+/*******************************************************************************
+*   PLATFORM LAYER: every Windows / POSIX difference is handled here
+*******************************************************************************/
+/* absolute path of `path`, allocated; NULL on failure */
+static char* __fs_realpath(const char* path) {
+#if FS_WINDOWS
+    /*  NOTE: unlike POSIX realpath, _fullpath doesn't resolve symlinks and
+        doesn't fail for paths that don't exist */
+    char* result = _fullpath(NULL, path, _MAX_PATH);
+    if (result != NULL) {
+        /* Remove a trailing path separator to match POSIX behavior, but keep
+           the root's ("C:\\" must not become "C:", the cwd on drive C) */
+        size_t len = strlen(result);
+        if (len > __fs_root_length(result) && __IS_SEP(result[len - 1]))
+            result[len - 1] = '\0';
+    }
+    return result;
+#else
+    return realpath(path, NULL);
+#endif
+}
+
+/*  absolute version of `path` (which may not exist yet), allocated; NULL on
+    failure. "." and ".." are resolved, and on POSIX so are symlinks in the
+    part of the path that exists. */
+static char* __fs_absolute_path(const char* path) {
+#if FS_WINDOWS
+    /* _fullpath handles paths that don't exist, resolves "." and "..", and
+       normalizes '/' to '\\' */
+    return __fs_realpath(path);
+#else
+    char* new_path = NULL;
+    char* tmp = __str_duplicate(path);
+    if (tmp == NULL)
+        return NULL;
+
+    /* walk back from the last separator until a prefix resolves, then append
+       the (possibly not yet existing) remainder to it */
+    int pos = __find_last_sep(tmp);
+    while (pos != -1) {
+        char sep = tmp[pos];
+        tmp[pos] = '\0';
+        char* p;
+        if (pos == 0) {
+            /* the prefix is the root itself; realpath("") fails */
+            const char root[2] = {FS_PATH_SEPARATOR, '\0'};
+            p = __fs_realpath(root);
+        } else {
+            p = __fs_realpath(tmp);
+        }
+        if (p != NULL) {
+            new_path = fs_combine_filepath(p, tmp + pos + 1);
+            free(p);
+            break;
+        }
+        int tmp_pos = __find_last_sep(tmp);
+        tmp[pos] = sep;
+        pos = tmp_pos;
+    }
+    free(tmp);
+
+    /* nothing resolved: a relative path whose first component does not exist
+       (or has no separator at all), so it is relative to the cwd */
+    if (new_path == NULL) {
+        if (__IS_SEP(path[0]))
+            return NULL;  /* could not even resolve the root */
+        char* cwd = fs_cwd();
+        if (cwd == NULL)
+            return NULL;
+        new_path = fs_combine_filepath(cwd, path);
+        free(cwd);
+        if (new_path == NULL)
+            return NULL;
+    }
+
+    /* ensure no trailing separator (but keep the root) */
+    size_t len = strlen(new_path);
+    if (len > 1 && len > __fs_root_length(new_path) && __IS_SEP(new_path[len - 1]))
+        new_path[len - 1] = '\0';
+
+    return new_path;
+#endif
+}
+
+/*  length of the root of an absolute path: "/" -> 1, and on Windows "C:\\" -> 3,
+    "C:" -> 2 (drive-relative), "\\" -> 1; 0 for a relative path */
+static size_t __fs_root_length(const char* path) {
+#if FS_WINDOWS
+    if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':')
+        return __IS_SEP(path[2]) ? 3 : 2;
+#endif
+    return __IS_SEP(path[0]) ? 1 : 0;
+}
+
+static char* __fs_getcwd(char* buf, size_t size) {
+#if FS_WINDOWS
+    return _getcwd(buf, (int)size);
+#else
+    return getcwd(buf, size);
+#endif
+}
+
+static int __fs_is_symlink(const char* path) {
+#if FS_WINDOWS
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES)
+        return FS_FAILURE;
+
+    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
+        /* distinguish symlinks from other reparse points (e.g. junctions);
+           for reparse points, dwReserved0 holds the reparse tag */
+        WIN32_FIND_DATAA findData;
+        HANDLE hFind = FindFirstFileA(path, &findData);
+        if (hFind != INVALID_HANDLE_VALUE) {
+            FindClose(hFind);
+            if (findData.dwReserved0 == IO_REPARSE_TAG_SYMLINK)
+                return FS_SUCCESS;
+        }
+    }
+    return FS_FAILURE;
+#else
+    struct stat stats;
+    if (lstat(path, &stats) == -1)
+        return FS_FAILURE;  /* doesn't exist or can't be checked: not a (usable) symlink */
+    if (S_ISLNK(stats.st_mode) != 0)
+        return FS_SUCCESS;
+    return FS_FAILURE;
+#endif
+}
+
+static int __fs_mkdir(const char* path, mode_t mode) {
+    errno = 0;
+#if FS_WINDOWS
+    (void)mode; /* Windows directories don't take a mode */
+    int res = _mkdir(path);
+#else
+    int res = mkdir(path, mode);
+#endif
+    if (res == -1) {
+        if (errno != EEXIST) {
+            return FS_FAILURE;
+        }
+    }
+    return FS_EXISTS;
+}
+
+static int __fs_rmdir(const char* path) {
+    errno = 0;
+#if FS_WINDOWS
+    int res = _rmdir(path);
+#else
+    int res = rmdir(path);
+#endif
+    if (res == -1) {
+        if (errno == EEXIST || errno == ENOTEMPTY)
+            return FS_NOT_EMPTY;
+        return FS_FAILURE;
+    }
+    return FS_SUCCESS;
+}
+
+static char** __fs_list_dir(const char* path, int* elms) {
+    int growth_num = 10;
+    int cur_size = growth_num;
+    char** paths = (char**)calloc(cur_size, sizeof(char*));
+    *elms = 0;
+    if (paths == NULL)
+        return NULL;
+    bool failed = false;  /* a listing is all or nothing */
+
+#if FS_WINDOWS
+    /* use the ANSI (A) API explicitly, so defining UNICODE can't change it */
+    WIN32_FIND_DATAA findFileData;
+    HANDLE hFind;
+    /* "<path>\*", sized to the path (a fixed MAX_PATH buffer silently
+       truncated long paths, listing a different directory) */
+    size_t path_len = strlen(path);
+    char* search_path = (char*)malloc(path_len + 3);
+    if (search_path == NULL) {
+        free(paths);
+        return NULL;
+    }
+    memcpy(search_path, path, path_len);
+    if (path_len > 0 && __IS_SEP(path[path_len - 1]))
+        memcpy(search_path + path_len, "*", 2);
+    else
+        memcpy(search_path + path_len, "\\*", 3);
+
+    hFind = FindFirstFileA(search_path, &findFileData);
+    free(search_path);
+    int el_num = 0;
+    if (hFind == INVALID_HANDLE_VALUE) {
+        failed = true;  /* even an empty directory lists "." */
+    } else {
+        do {
+            /* need to skip "." and ".." */
+            int item_len = strlen(findFileData.cFileName);
+            if (item_len == 1 && findFileData.cFileName[0] == '.')
+                continue;
+            else if (item_len == 2 && strcmp(findFileData.cFileName, "..") == 0)
+                continue;
+            char* name = __str_duplicate(findFileData.cFileName);
+            if (name == NULL) {
+                failed = true;
+                break;
+            }
+            paths[el_num++] = name;
+
+            if (el_num == cur_size) {
+                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
+                if (tmp == NULL) {
+                    failed = true;
+                    break;
+                }
+                cur_size += growth_num;
+                paths = tmp;
+            }
+        } while (FindNextFileA(hFind, &findFileData) != 0);
+        FindClose(hFind);
+    }
+#else
+    DIR *d;
+    d = opendir(path);
+    int el_num = 0;
+    if (d == NULL) {
+        failed = true;  /* can't be read: an error, not an empty listing */
+    } else {
+        const struct dirent *dir;
+        while ((dir = readdir(d)) != NULL) {
+            /* need to skip "." and ".." */
+            int item_len = strlen(dir->d_name);
+            if (item_len == 1 && dir->d_name[0] == '.')
+                continue;
+            else if (item_len == 2 && strcmp(dir->d_name, "..") == 0)
+                continue;
+            char* name = __str_duplicate(dir->d_name);
+            if (name == NULL) {
+                failed = true;
+                break;
+            }
+            paths[el_num++] = name;
+
+            if (el_num == cur_size) {
+                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
+                if (tmp == NULL) {
+                    failed = true;
+                    break;
+                }
+                cur_size += growth_num;
+                paths = tmp;
+            }
+        }
+        closedir(d);
+    }
+#endif
+
+    if (failed) {
+        __free_double_array(paths, el_num);
+        return NULL;
+    }
+
+    /* shrink to fit; realloc to 0 bytes may free `paths` and return NULL */
+    if (el_num > 0 && cur_size != el_num) {
+        char** tmp = (char**)realloc(paths, sizeof(char*) * el_num);
+        if (tmp != NULL)
+            paths = tmp;
+    }
+    *elms = el_num;
+    qsort(paths, el_num, sizeof(const char*), __cmp_str);
+    return paths;
 }

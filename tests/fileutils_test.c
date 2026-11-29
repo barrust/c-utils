@@ -18,48 +18,54 @@ static char* __str_duplicate(const char* s);
 static int   __make_test_file(char* s, size_t len, char c);
 void cleanup_test_directory(void);
 
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-// Windows symlink creation - try unprivileged first, then privileged
-// Define the constant if it's not available (older Windows versions)
+#if FS_WINDOWS
+#include <windows.h>
+/* Define the constant if it's not available (older Windows versions) */
 #ifndef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
 #define SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE 0x2
 #endif
-
-static int create_symlink_windows(const char* src, const char* dest) {
-    // Try unprivileged symlink first (Windows 10 Creator Update and later)
-    if (CreateSymbolicLinkA(dest, src, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
-        return 1; // success
-    }
-    // Fallback to regular symlink (requires admin privileges)
-    if (CreateSymbolicLinkA(dest, src, 0)) {
-        return 1; // success
-    }
-    return 0; // failure
-}
-
-// Windows symlink removal - use appropriate Windows API
-static int remove_symlink_windows(const char* path) {
-    DWORD attrs = GetFileAttributesA(path);
-    if (attrs == INVALID_FILE_ATTRIBUTES)
-        return 0; // failure
-
-    if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) {
-        // Check if it's a directory symlink
-        if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
-            // Directory symlink - use RemoveDirectory
-            return RemoveDirectoryA(path) ? 1 : 0;
-        } else {
-            // File symlink - use DeleteFile
-            return DeleteFileA(path) ? 1 : 0;
-        }
-    }
-
-    return 0; // Not a symlink
-}
-
-#define symlink(src, dest) create_symlink_windows(src, dest)
-#define unlink(path) remove_symlink_windows(path)
 #endif
+
+/*  Remove the symlink `link` (even a broken one) without touching its target.
+    Uses OS calls directly so it doesn't depend on the code under test. */
+static bool __remove_symlink(const char* link) {
+#if FS_WINDOWS
+    DWORD attrs = GetFileAttributesA(link);
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+        return false;
+    return (attrs & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryA(link) != 0 : DeleteFileA(link) != 0;
+#else
+    struct stat st;
+    if (lstat(link, &st) != 0 || !S_ISLNK(st.st_mode))
+        return false;
+    return unlink(link) == 0;
+#endif
+}
+
+/*  Create a symlink `link` -> `target` and check that it's usable (the target
+    can be opened through it). Returns false where symlinks aren't available,
+    e.g. Windows without the privilege (or Developer Mode), or Wine, which
+    reports success but creates links that don't resolve; callers skip the
+    symlink checks then. Uses OS calls directly so it doesn't depend on the
+    code under test. */
+static bool __make_symlink(const char* target, const char* link) {
+#if FS_WINDOWS
+    /* try unprivileged first (Windows 10 1703+ with Developer Mode) */
+    if (!CreateSymbolicLinkA(link, target, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) &&
+        !CreateSymbolicLinkA(link, target, 0))
+        return false;
+#else
+    if (symlink(target, link) != 0)
+        return false;
+#endif
+    FILE* f = fopen(link, "rb");
+    if (f == NULL) {
+        __remove_symlink(link);
+        return false;
+    }
+    fclose(f);
+    return true;
+}
 
 void test_setup(void) {
     char* curr_dir = fs_resolve_path("./");
@@ -165,18 +171,11 @@ MU_TEST(test_symlinks_path) {
     char* filepath = __str_snprintf("%s%ctest.txt", test_dir, FS_PATH_SEPARATOR);
     char* filepath2 = __str_snprintf("%s%ctest-sym.txt", test_dir, FS_PATH_SEPARATOR);
 
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-    int symlink_result = symlink(filepath, filepath2);
-if (symlink_result == 0) {
-        // Symlink creation failed (likely due to insufficient privileges)
-        // Skip this test gracefully
+    if (!__make_symlink(filepath, filepath2)) {  /* symlinks unavailable here */
         free(filepath);
         free(filepath2);
         return;
     }
-#else
-    symlink(filepath, filepath2);
-#endif
 
     int res = fs_identify_path(filepath2);
     mu_assert_int_eq(FS_FILE, res);
@@ -188,18 +187,11 @@ MU_TEST(test_fs_is_symlink) {
     char* filepath = __str_snprintf("%s%ctest.txt", test_dir, FS_PATH_SEPARATOR);
     char* filepath2 = __str_snprintf("%s%ctest-sym3.txt", test_dir, FS_PATH_SEPARATOR);
 
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-    int symlink_result = symlink(filepath, filepath2);
-    if (symlink_result == 0) {
-        // Symlink creation failed (likely due to insufficient privileges)
-        // Skip this test gracefully
+    if (!__make_symlink(filepath, filepath2)) {  /* symlinks unavailable here */
         free(filepath);
         free(filepath2);
         return;
     }
-#else
-    symlink(filepath, filepath2);
-#endif
 
     int res = fs_is_symlink(filepath);
     mu_assert_int_eq(FS_FAILURE, res);
@@ -210,7 +202,7 @@ MU_TEST(test_fs_is_symlink) {
     res = fs_is_symlink(NULL);
     mu_assert_int_eq(FS_FAILURE, res);
 
-    unlink(filepath2);
+    __remove_symlink(filepath2);
 
     res = fs_is_symlink(filepath2);
     mu_assert_int_eq(FS_FAILURE, res);
@@ -368,10 +360,10 @@ MU_TEST(test_mkdir_non_recursive) {
     mu_assert_int_eq(FS_NO_EXISTS, fs_identify_path(filepath));   /* Test missing dir */
     mu_assert_int_eq(FS_SUCCESS, fs_mkdir(filepath, false)); /* start with non-recursive; one level */
     mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(filepath));
-    int vals[] = {0744, 0764};
-    mu_assert_int_in(vals, 2, fs_get_permissions(filepath));
+    int vals[] = {0744, 0764, 0777}; /* 0777 for Windows */
+    mu_assert_int_in(vals, 3, fs_get_permissions(filepath));
 
-    rmdir(filepath);  /* replace with the fs_rmdir once it is written */
+    fs_rmdir(filepath);
     free(filepath);
 }
 
@@ -583,20 +575,14 @@ MU_TEST(test_file_t_init_symlink) {
     char* filepath = __str_snprintf("%s%ctest.txt", test_dir, FS_PATH_SEPARATOR);
     char* sym = __str_snprintf("%s%ctest-symlink2.txt", test_dir, FS_PATH_SEPARATOR);
 
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-    int symlink_result = symlink(filepath, sym);
-    if (symlink_result == 0) {
-        // Symlink creation failed (likely due to insufficient privileges)
-        // Skip this test gracefully
+    if (!__make_symlink(filepath, sym)) {  /* symlinks unavailable here */
         free(filepath);
         free(sym);
         return;
     }
-#else
-    symlink(filepath, sym);
-#endif
 
     file_t f = f_init(sym);
+    mu_assert_not_null(f);
 
     /* ensure things are correct! */
     mu_assert_string_eq(sym, f_absolute_path(f));  /* vad test, but this is already absolute */
@@ -686,36 +672,16 @@ void cleanup_test_directory(void) {
         "empty-dir",
         "long-dir",
         "unreadable-dir",
+        "fwd-mkdir",
         NULL
     };
 
     // Remove leftover files (including symlinks)
     for (int i = 0; test_files[i] != NULL; i++) {
         char* filepath = __str_snprintf("%s%c%s", test_dir, FS_PATH_SEPARATOR, test_files[i]);
-        if (fs_identify_path(filepath) != FS_NO_EXISTS) {
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-            // Try Windows-specific removal first for symlinks, then regular file removal
-            int removed = 0;
-            if (remove_symlink_windows(filepath) == 1) {
-                removed = 1;  // Successfully removed as symlink
-            } else {
-                // Try regular file removal
-                if (fs_remove_file(filepath) == FS_SUCCESS) {
-                    removed = 1;
-                }
-            }
-            if (!removed) {
-                printf("DEBUG: Failed to remove file: %s\n", filepath);
-            }
-#else
-            // On Unix/Linux, use unlink for symlinks, fs_remove_file for regular files
-            if (fs_is_symlink(filepath) == FS_SUCCESS) {
-                unlink(filepath);
-            } else {
-                fs_remove_file(filepath);
-            }
-#endif
-        }
+        /* a symlink may be broken (then it doesn't "exist"), so try it first */
+        if (!__remove_symlink(filepath) && fs_identify_path(filepath) == FS_FILE)
+            fs_remove_file(filepath);
         free(filepath);
     }
 
@@ -822,7 +788,7 @@ static char* __write_test_file(const char* name, const char* contents) {
     return filepath;
 }
 
-#if !(defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64))
+#if !FS_WINDOWS
 MU_TEST(test_resolve_path_absolute_no_exist) {
     char* path = fs_resolve_path("/c_utils_does_not_exist");
     mu_assert_string_eq("/c_utils_does_not_exist", path);
@@ -974,7 +940,7 @@ MU_TEST(test_identify_trailing_separators) {
     char* missing = __str_snprintf("%s%cno-such-dir%c", test_dir, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
     mu_assert_int_eq(FS_NO_EXISTS, fs_identify_path(missing));
     free(missing);
-#if !(defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64))
+#if !FS_WINDOWS
     mu_assert_int_eq(FS_DIRECTORY, fs_identify_path("/"));
 #endif
 }
@@ -997,7 +963,7 @@ MU_TEST(test_touch_in_missing_dir) {
 }
 
 MU_TEST(test_unreadable_dir) {
-#if !(defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64))
+#if !FS_WINDOWS
     /* a directory that can't be read is an error, not an empty listing */
     char* path = __str_snprintf("%s%cunreadable-dir", test_dir, FS_PATH_SEPARATOR);
     fs_mkdir(path, false);
@@ -1028,6 +994,62 @@ MU_TEST(test_unreadable_dir) {
     d_free(d);
 #endif
 }
+
+#if FS_WINDOWS
+/* `s` with every '\\' replaced by '/' */
+static char* __forward_slashes(const char* s) {
+    char* res = __str_duplicate(s);
+    char* p;
+    for (p = res; *p != '\0'; ++p)
+        if (*p == '\\')
+            *p = '/';
+    return res;
+}
+
+MU_TEST(test_windows_forward_slashes) {
+    /* Windows accepts '/' as a separator too */
+    char* fwd = __forward_slashes(test_dir);
+    char* res = fs_resolve_path(fwd);
+    mu_assert_string_eq(test_dir, res);  /* normalized to '\\' */
+    free(res);
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(fwd));
+    char* fwd_trailing = __str_snprintf("%s/", fwd);
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(fwd_trailing));
+    free(fwd_trailing);
+
+    char* file = __str_snprintf("%s/test.txt", fwd);
+    file_t f = f_init(file);
+    mu_assert_not_null(f);
+    mu_assert_string_eq("test.txt", f_filename(f));
+    mu_assert_string_eq(test_dir, f_basedir(f));
+    f_free(f);
+    free(file);
+
+    char* combined = fs_combine_filepath("dir/", "file.txt");
+    mu_assert_string_eq("dir\\file.txt", combined);
+    free(combined);
+
+    char* top = __str_snprintf("%s/fwd-mkdir", fwd);
+    char* deep = __str_snprintf("%s/a/b", top);
+    mu_assert_int_eq(FS_SUCCESS, fs_mkdir(deep, true));
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(deep));
+    mu_assert_int_eq(FS_SUCCESS, fs_rmdir_alt(top, true));
+    free(deep);
+    free(top);
+    free(fwd);
+}
+
+MU_TEST(test_windows_drive_root) {
+    /* "C:\\" is the root of drive C; "C:" alone means the cwd on drive C */
+    char root[4] = {test_dir[0], ':', '\\', '\0'};
+    char root_fwd[4] = {test_dir[0], ':', '/', '\0'};
+    char* res = fs_resolve_path(root);
+    mu_assert_string_eq(root, res);
+    free(res);
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(root));
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(root_fwd));
+}
+#endif
 
 /*******************************************************************************
 *    Test Suite Setup
@@ -1109,7 +1131,7 @@ MU_TEST_SUITE(test_suite) {
     /***************************************************************************
     *   edge cases
     ***************************************************************************/
-#if !(defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64))
+#if !FS_WINDOWS
     MU_RUN_TEST(test_resolve_path_absolute_no_exist);
 #endif
     MU_RUN_TEST(test_resolve_path_relative_first_missing);
@@ -1124,6 +1146,10 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_is_symlink_unusable_path);
     MU_RUN_TEST(test_touch_in_missing_dir);
     MU_RUN_TEST(test_unreadable_dir);
+#if FS_WINDOWS
+    MU_RUN_TEST(test_windows_forward_slashes);
+    MU_RUN_TEST(test_windows_drive_root);
+#endif
 }
 
 
