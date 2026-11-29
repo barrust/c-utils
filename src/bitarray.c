@@ -69,6 +69,8 @@ const unsigned char* ba_get_bitarray(bitarray_t ba) {
 
 
 void ba_free(bitarray_t ba) {
+    if (ba == NULL)
+        return;
     free(ba->arr);
     ba->arr = NULL;
     ba->num_bits = 0;
