@@ -538,6 +538,12 @@ MU_TEST(test_remove_empty) {
     mu_assert_int_eq(0, dll_num_elements(l));
 }
 
+MU_TEST(test_free_null) {
+    dll_free(NULL);  /* like free(NULL), a no-op */
+    dll_free_alt(NULL, true);
+    mu_check(1);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -578,6 +584,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_remove_second_element);
     MU_RUN_TEST(test_remove_error_pos);
     MU_RUN_TEST(test_remove_empty);
+    MU_RUN_TEST(test_free_null);
 }
 
 

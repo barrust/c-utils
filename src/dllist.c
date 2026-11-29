@@ -31,6 +31,8 @@ void dll_free(dllist_t l) {
 }
 
 void dll_free_alt(dllist_t l, bool free_data) {
+    if (l == NULL)
+        return;
     dll_node* n = l->head;
     while (n != NULL) {
         if (free_data == true) {
