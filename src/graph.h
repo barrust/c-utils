@@ -26,6 +26,18 @@
 ***         printf("vertex id: %d\tmetadata: %s\n", g_vertex_id(v), (char*)g_vertex_metadata(v));
 ***     }
 ***     g_free(g);
+***
+***  Thread safety (when built with OpenMP, -fopenmp):
+***     g_vertex_add, g_vertex_add_alt, g_vertex_remove(_alt), g_edge_add and
+***     g_edge_remove may be called from several threads at once on the same
+***     graph. Each graph has its own lock, so changes to one graph happen one
+***     at a time (they don't run faster in parallel), while different graphs
+***     can be changed in parallel. To build one large graph quickly, add to it
+***     from a single thread and parallelize the work that decides what to add.
+***     Reading a graph (g_vertex_get, g_edge_get, the iteration macros,
+***     traversals, counts) while another thread modifies it has never been
+***     safe; finish the modifications first, or guard reads and writes with
+***     your own lock.
 *******************************************************************************/
 
 #include <stdbool.h>

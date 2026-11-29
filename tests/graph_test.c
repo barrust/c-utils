@@ -529,6 +529,91 @@ MU_TEST(test_free_null) {
 }
 
 /*******************************************************************************
+*   Test concurrent modification (only parallel when built with OpenMP)
+*******************************************************************************/
+/* counts, out-edge lists and in-degrees all agree with each other */
+static int __graph_consistent(graph_t q) {
+    unsigned int i, j, verts = 0, outs = 0, ins = 0;
+    vertex_t v;
+    g_iterate_vertices(q, v, i) {
+        ++verts;
+        outs += g_vertex_num_edges_out(v);
+        ins += g_vertex_num_edges_in(v);
+        for (j = 0; j < g_vertex_num_edges_out(v); ++j) {
+            edge_t e = g_vertex_edge(v, j);
+            if (e == NULL || g_edge_src(e) != g_vertex_id(v) || g_edge_get(q, g_edge_id(e)) != e)
+                return 0;
+        }
+    }
+    return verts == g_num_vertices(q) && outs == g_num_edges(q) && ins == g_num_edges(q);
+}
+
+MU_TEST(test_parallel_vertex_adds_with_growth) {
+    /* start tiny so the vertex array is reallocated many times while other
+       threads are adding */
+    graph_t q = g_init_alt(2);
+    int i, added = 0;
+    /* explicit, sparse ids (mixing these with g_vertex_add in the same loop
+       would legitimately collide: g_vertex_add takes the next id after the
+       highest one used) */
+    #pragma omp parallel for reduction(+:added)
+    for (i = 0; i < 1000; i++)
+        added += g_vertex_add_alt(q, (unsigned int)i * 3, NULL) != NULL;
+    /* then automatic ids, which all come after the highest explicit one */
+    #pragma omp parallel for reduction(+:added)
+    for (i = 0; i < 1000; i++)
+        added += g_vertex_add(q, NULL) != NULL;
+    unsigned int verts = g_num_vertices(q);
+    int consistent = __graph_consistent(q);
+    g_free_alt(q, false);
+    mu_assert_int_eq(2000, added);
+    mu_assert_int_eq(2000, verts);
+    mu_assert_int_eq(1, consistent);
+}
+
+MU_TEST(test_parallel_edge_adds_with_growth) {
+    /* tiny edge array and many edges per vertex, so both the graph's edge
+       array and each vertex's edge array grow while other threads are adding */
+    graph_t q = g_init_alt(2);
+    int i, added = 0;
+    for (i = 0; i < 20; i++)
+        g_vertex_add(q, NULL);
+    #pragma omp parallel for reduction(+:added)
+    for (i = 0; i < 4000; i++)
+        added += g_edge_add(q, (unsigned int)(i % 20), (unsigned int)((i * 7) % 20), NULL) != NULL;
+    mu_assert_int_eq(4000, added);
+    mu_assert_int_eq(4000, g_num_edges(q));
+    mu_assert_int_eq(1, __graph_consistent(q));
+
+    /* and remove them again concurrently */
+    int removed = 0;
+    #pragma omp parallel for reduction(+:removed)
+    for (i = 0; i < 4000; i++) {
+        edge_t e = g_edge_remove(q, (unsigned int)i);
+        removed += e != NULL;
+        g_edge_free_alt(e, false);
+    }
+    mu_assert_int_eq(4000, removed);
+    mu_assert_int_eq(0, g_num_edges(q));
+    mu_assert_int_eq(1, __graph_consistent(q));
+    g_free_alt(q, false);
+}
+
+MU_TEST(test_failed_add_does_not_consume_id) {
+    /* adding at an id that is already taken fails, and the next g_vertex_add
+       still gets the next free id */
+    g_vertex_add(g, NULL);                       /* id 0 */
+    mu_assert_null(g_vertex_add_alt(g, 0, NULL));
+    vertex_t v = g_vertex_add(g, NULL);
+    mu_assert_int_eq(1, g_vertex_id(v));
+    mu_assert_int_eq(2, g_vertices_inserted(g));
+    /* an edge to a missing vertex fails without using an edge id */
+    mu_assert_null(g_edge_add(g, 0, 99, NULL));
+    edge_t e = g_edge_add(g, 0, 1, NULL);
+    mu_assert_int_eq(0, g_edge_id(e));
+}
+
+/*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
 MU_TEST_SUITE(test_suite) {
@@ -576,6 +661,11 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_g_breadth_first_traverse);
     MU_RUN_TEST(test_g_depth_first_traverse);
     MU_RUN_TEST(test_free_null);
+
+    /* concurrent modification */
+    MU_RUN_TEST(test_parallel_vertex_adds_with_growth);
+    MU_RUN_TEST(test_parallel_edge_adds_with_growth);
+    MU_RUN_TEST(test_failed_add_does_not_consume_id);
 }
 
 

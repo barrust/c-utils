@@ -9,21 +9,20 @@
 #include "graph.h"
 
 
+/*  Thread safety (OpenMP builds): every function that changes a graph holds
+    that graph's lock for its whole update. The vertex and edge arrays can be
+    moved by realloc while growing, so no thread may read or write them
+    outside it. Each graph has its own lock, so different graphs can be
+    modified in parallel. The public functions take the lock and call the
+    unlocked __* helpers below, which may call each other (the lock is not
+    re-entrant). */
 #if defined (_OPENMP)
-    #include <omp.h>  /* not sure this is actually needed! */
-    #define ATOMIC _Pragma          ("omp atomic")
-    #define CRITICAL _Pragma        ("omp critical (graph_t_critical)")
-    #define CRITICAL_EDGE _Pragma   ("omp critical (graph_t_edge_critical)")
-    #define ATOMIC_ADD_FETCH(i)     (__atomic_add_fetch(&(i), 1, __ATOMIC_SEQ_CST))
-    #define ATOMIC_FETCH_ADD(i)     (__atomic_fetch_add(&(i), 1, __ATOMIC_SEQ_CST))
-    #define ATOMIC_SUB_FETCH(i)     (__atomic_sub_fetch(&(i), 1, __ATOMIC_SEQ_CST))
+    #include <omp.h>
+    #define GRAPH_LOCK(g)       omp_set_lock(&(g)->lock)
+    #define GRAPH_UNLOCK(g)     omp_unset_lock(&(g)->lock)
 #else
-    #define ATOMIC
-    #define CRITICAL
-    #define CRITICAL_EDGE
-    #define ATOMIC_ADD_FETCH(i)     (++(i))
-    #define ATOMIC_FETCH_ADD(i)     ((i)++)
-    #define ATOMIC_SUB_FETCH(i)     (--(i))
+    #define GRAPH_LOCK(g)
+    #define GRAPH_UNLOCK(g)
 #endif
 
 typedef struct __graph {
@@ -35,6 +34,9 @@ typedef struct __graph {
     unsigned int _prev_edge_id;
     vertex_t* verts;
     edge_t* edges;
+#if defined (_OPENMP)
+    omp_lock_t lock;    /* guards everything above; see the top of the file */
+#endif
 } Graph;
 
 typedef struct __vertex_node {
@@ -58,6 +60,10 @@ static void __traverse_depth_first(graph_t g, unsigned int* res, char* bitarray,
 static bool __graph_vertices_grow(graph_t g, unsigned int id);
 static bool __graph_edges_grow(graph_t g, unsigned int id);
 static bool __vertex_edges_grow(vertex_t v_src, unsigned int outs);
+static vertex_t __vertex_add(graph_t g, unsigned int id, void* metadata);
+static vertex_t __vertex_remove(graph_t g, unsigned int id, bool free_edge_metadata);
+static edge_t   __edge_add(graph_t g, unsigned int src, unsigned int dest, void* metadata);
+static edge_t   __edge_remove(graph_t g, unsigned int id);
 
 /*******************************************************************************
 *   Graph Properties / Functions
@@ -92,6 +98,9 @@ graph_t g_init_alt(unsigned int size) {
         g->verts[i] = NULL;
         g->edges[i] = NULL;
     }
+#if defined (_OPENMP)
+    omp_init_lock(&g->lock);
+#endif
 
     return g;
 }
@@ -128,6 +137,9 @@ void g_free_alt(graph_t g, bool free_metadata) {
     g->_prev_edge_id = 0;
     g->verts = NULL;
     g->edges = NULL;
+#if defined (_OPENMP)
+    omp_destroy_lock(&g->lock);
+#endif
 
     free(g);
 }
@@ -157,47 +169,18 @@ edge_t g_edge_get(graph_t g, unsigned int id) {
 }
 
 vertex_t g_vertex_add(graph_t g, void* metadata) {
-    unsigned int id = ATOMIC_FETCH_ADD(g->_prev_vert_id);
-    return g_vertex_add_alt(g, id, metadata);
+    vertex_t v;
+    GRAPH_LOCK(g);
+    v = __vertex_add(g, g->_prev_vert_id, metadata);
+    GRAPH_UNLOCK(g);
+    return v;
 }
 
 vertex_t g_vertex_add_alt(graph_t g, unsigned int id, void* metadata) {
-    /* check if mixed adding by id and add and clobbered the other */
-    if (id >= g->_max_verts) {
-        bool grew = false;
-        CRITICAL
-        {
-            grew = __graph_vertices_grow(g, id);
-        }
-        if (!grew)
-            return NULL;
-    } else if (/*id < g->_max_verts &&*/ g->verts[id] != NULL) {
-        return NULL;
-    }
-
-    vertex_t v = (vertex_t)calloc(1, sizeof(Vertex));
-    if (v == NULL)
-        return NULL;
-
-    v->id = id;
-    v->metadata = metadata;
-    v->_max_edges = 16;  /* some starting point */
-    v->edges = (edge_t*)calloc(v->_max_edges, sizeof(edge_t));
-    if (v->edges == NULL) {
-        free(v);
-        return NULL;
-    }
-
-    CRITICAL
-    {
-        if (id >= g->_prev_vert_id) {
-            g->_prev_vert_id = id + 1;
-        }
-    }
-    v->num_edges_out = 0;
-    v->num_edges_in = 0;
-    g->verts[id] = v;
-    ATOMIC_ADD_FETCH(g->num_verts);
+    vertex_t v;
+    GRAPH_LOCK(g);
+    v = __vertex_add(g, id, metadata);
+    GRAPH_UNLOCK(g);
     return v;
 }
 
@@ -206,103 +189,26 @@ vertex_t g_vertex_remove(graph_t g, unsigned int id) {
 }
 
 vertex_t g_vertex_remove_alt(graph_t g, unsigned int id, bool free_edge_metadata) {
-    vertex_t v = g_vertex_get(g, id);
-    if (v == NULL)
-        return NULL;
-
-    /* need to find all the edges that include this vertex and remove them */
-    unsigned int i;
-    for (i = 0; i < g->_prev_edge_id && i < g->_max_edges; ++i) {
-        edge_t e = g->edges[i];
-        if (e == NULL)
-            continue;
-        if (e->src == id || e->dest == id) {
-            e = g_edge_remove(g, i);
-            g_edge_free_alt(e, free_edge_metadata);
-        }
-    }
-
-    /* remove the vertex from the graph */
-    g->verts[id] = NULL;
-    ATOMIC_SUB_FETCH(g->num_verts);
-
+    vertex_t v;
+    GRAPH_LOCK(g);
+    v = __vertex_remove(g, id, free_edge_metadata);
+    GRAPH_UNLOCK(g);
     return v;
 }
 
 edge_t g_edge_add(graph_t g, unsigned int src, unsigned int dest, void* metadata) {
-    /*  some tests to make sure src and dest are valid;
-        need to make sure they are still present too */
-    if (g_vertex_get(g, src) == NULL || g_vertex_get(g, dest) == NULL)
-        return NULL;
-
-    edge_t e = (edge_t)calloc(1, sizeof(Edge));
-    if (e == NULL)
-        return NULL;
-
-    unsigned int id = ATOMIC_FETCH_ADD(g->_prev_edge_id);
-    if (id >= g->_max_edges) {
-        bool grew = false;
-        CRITICAL_EDGE
-        {
-            grew = __graph_edges_grow(g, id);
-        }
-        if (!grew) {
-            free(e);
-            return NULL;
-        }
-    }
-    e->id = id;
-    e->src = src;
-    e->dest = dest;
-    e->metadata = metadata;
-
-    /* need to increment the in and out information for the vertices */
-    vertex_t v_src = g->verts[src];
-    unsigned int outs = ATOMIC_FETCH_ADD(v_src->num_edges_out);
-    if (outs >= v_src->_max_edges) {
-        bool grew = false;
-        CRITICAL_EDGE
-        {
-            grew = __vertex_edges_grow(v_src, outs);
-        }
-        if (!grew) {
-            ATOMIC_SUB_FETCH(v_src->num_edges_out);
-            free(e);
-            return NULL;
-        }
-    }
-
-    v_src->edges[outs] = e;
-    ATOMIC_ADD_FETCH(g->verts[dest]->num_edges_in);
-    ATOMIC_ADD_FETCH(g->num_edges);
-    g->edges[id] = e;
-
+    edge_t e;
+    GRAPH_LOCK(g);
+    e = __edge_add(g, src, dest, metadata);
+    GRAPH_UNLOCK(g);
     return e;
 }
 
 edge_t g_edge_remove(graph_t g, unsigned int id) {
-    edge_t e = g_edge_get(g, id);
-    if (e == NULL)
-        return NULL;
-    g->edges[id] = NULL;
-    ATOMIC_SUB_FETCH(g->num_edges);
-
-    /*  find the correct location in the src and set to NULL
-        but move the last one to fill it's spot */
-    vertex_t v = g->verts[e->src];
-    CRITICAL_EDGE
-    {
-        unsigned int i;
-        for (i = 0; i < v->num_edges_out; ++i) {
-            if (e == v->edges[i]) {
-                v->edges[i] = v->edges[v->num_edges_out - 1];
-                v->edges[v->num_edges_out - 1] = NULL;
-                break;
-            }
-        }
-    }
-    ATOMIC_SUB_FETCH(v->num_edges_out);
-    ATOMIC_SUB_FETCH((g->verts[e->dest])->num_edges_in);
+    edge_t e;
+    GRAPH_LOCK(g);
+    e = __edge_remove(g, id);
+    GRAPH_UNLOCK(g);
     return e;
 }
 
@@ -474,9 +380,118 @@ static void __traverse_depth_first(graph_t g, unsigned int* res, char* bitarray,
     }
 }
 
+/* the unlocked implementations; callers hold the graph lock (see top) */
+static vertex_t __vertex_add(graph_t g, unsigned int id, void* metadata) {
+    /* check if mixed adding by id and add and clobbered the other */
+    if (id >= g->_max_verts) {
+        if (!__graph_vertices_grow(g, id))
+            return NULL;
+    } else if (g->verts[id] != NULL) {
+        return NULL;
+    }
+
+    vertex_t v = (vertex_t)calloc(1, sizeof(Vertex));
+    if (v == NULL)
+        return NULL;
+
+    v->id = id;
+    v->metadata = metadata;
+    v->_max_edges = 16;  /* some starting point */
+    v->edges = (edge_t*)calloc(v->_max_edges, sizeof(edge_t));
+    if (v->edges == NULL) {
+        free(v);
+        return NULL;
+    }
+    v->num_edges_out = 0;
+    v->num_edges_in = 0;
+
+    /* only consume the id once the vertex is actually added */
+    if (id >= g->_prev_vert_id)
+        g->_prev_vert_id = id + 1;
+    g->verts[id] = v;
+    ++g->num_verts;
+    return v;
+}
+
+static vertex_t __vertex_remove(graph_t g, unsigned int id, bool free_edge_metadata) {
+    vertex_t v = g_vertex_get(g, id);
+    if (v == NULL)
+        return NULL;
+
+    /* need to find all the edges that include this vertex and remove them */
+    unsigned int i;
+    for (i = 0; i < g->_prev_edge_id && i < g->_max_edges; ++i) {
+        edge_t e = g->edges[i];
+        if (e == NULL)
+            continue;
+        if (e->src == id || e->dest == id) {
+            e = __edge_remove(g, i);
+            g_edge_free_alt(e, free_edge_metadata);
+        }
+    }
+
+    /* remove the vertex from the graph */
+    g->verts[id] = NULL;
+    --g->num_verts;
+    return v;
+}
+
+static edge_t __edge_add(graph_t g, unsigned int src, unsigned int dest, void* metadata) {
+    /*  some tests to make sure src and dest are valid;
+        need to make sure they are still present too */
+    vertex_t v_src = g_vertex_get(g, src);
+    vertex_t v_dest = g_vertex_get(g, dest);
+    if (v_src == NULL || v_dest == NULL)
+        return NULL;
+
+    /* make room first, so a failure leaves the graph unchanged */
+    unsigned int id = g->_prev_edge_id;
+    if (id >= g->_max_edges && !__graph_edges_grow(g, id))
+        return NULL;
+    if (v_src->num_edges_out >= v_src->_max_edges && !__vertex_edges_grow(v_src, v_src->num_edges_out))
+        return NULL;
+
+    edge_t e = (edge_t)calloc(1, sizeof(Edge));
+    if (e == NULL)
+        return NULL;
+    e->id = id;
+    e->src = src;
+    e->dest = dest;
+    e->metadata = metadata;
+
+    /* only consume the id once the edge is actually added */
+    g->_prev_edge_id = id + 1;
+    g->edges[id] = e;
+    v_src->edges[v_src->num_edges_out++] = e;
+    ++v_dest->num_edges_in;
+    ++g->num_edges;
+    return e;
+}
+
+static edge_t __edge_remove(graph_t g, unsigned int id) {
+    edge_t e = g_edge_get(g, id);
+    if (e == NULL)
+        return NULL;
+    g->edges[id] = NULL;
+    --g->num_edges;
+
+    /*  find the correct location in the src and set to NULL
+        but move the last one to fill it's spot */
+    vertex_t v = g->verts[e->src];
+    unsigned int i;
+    for (i = 0; i < v->num_edges_out; ++i) {
+        if (e == v->edges[i]) {
+            v->edges[i] = v->edges[v->num_edges_out - 1];
+            v->edges[v->num_edges_out - 1] = NULL;
+            break;
+        }
+    }
+    --v->num_edges_out;
+    --(g->verts[e->dest])->num_edges_in;
+    return e;
+}
+
 static bool __graph_vertices_grow(graph_t g, unsigned int id) {
-    /*  in parallel code, the work may have been done by another thread, so
-        it should be checked one more time */
     if (id < g->_max_verts)
         return true;
 
@@ -503,8 +518,6 @@ static bool __graph_vertices_grow(graph_t g, unsigned int id) {
 }
 
 static bool __graph_edges_grow(graph_t g, unsigned int id) {
-    /*  in parallel code, the work may have been done by another thread, so
-        it should be checked one more time */
     if (id < g->_max_edges)
         return true;
 
