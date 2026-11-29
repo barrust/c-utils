@@ -44,8 +44,11 @@ typedef struct __vertex_node {
     unsigned int num_edges_in;
     unsigned int num_edges_out;
     unsigned int _max_edges;
+    unsigned int _max_in_edges;
     void* metadata;  /* use this to hold name, other wanted information, etc */
-    edge_t* edges;
+    edge_t* edges;      /* outgoing edges */
+    edge_t* in_edges;   /* incoming edges (allocated on first use), so removing
+                           a vertex doesn't have to scan every edge */
 } Vertex;
 
 typedef struct __edge_node{
@@ -59,7 +62,8 @@ typedef struct __edge_node{
 static void __traverse_depth_first(graph_t g, unsigned int* res, char* bitarray, unsigned int* size);
 static bool __graph_vertices_grow(graph_t g, unsigned int id);
 static bool __graph_edges_grow(graph_t g, unsigned int id);
-static bool __vertex_edges_grow(vertex_t v_src, unsigned int outs);
+static bool __edge_list_grow(edge_t** list, unsigned int* max, unsigned int needed);
+static void __edge_list_remove(edge_t* list, unsigned int num, edge_t e);
 static vertex_t __vertex_add(graph_t g, unsigned int id, void* metadata);
 static vertex_t __vertex_remove(graph_t g, unsigned int id, bool free_edge_metadata);
 static edge_t   __edge_add(graph_t g, unsigned int src, unsigned int dest, void* metadata);
@@ -253,12 +257,15 @@ void g_vertex_free_alt(vertex_t v, bool free_metadata) {
     v->num_edges_in = 0;
     v->num_edges_out = 0;
     v->_max_edges = 0;
+    v->_max_in_edges = 0;
     free(v->edges);
+    free(v->in_edges);
     if (free_metadata == true)
         free(v->metadata);
 
     v->metadata = NULL;
     v->edges = NULL;
+    v->in_edges = NULL;
     free(v);
 }
 
@@ -418,17 +425,13 @@ static vertex_t __vertex_remove(graph_t g, unsigned int id, bool free_edge_metad
     if (v == NULL)
         return NULL;
 
-    /* need to find all the edges that include this vertex and remove them */
-    unsigned int i;
-    for (i = 0; i < g->_prev_edge_id && i < g->_max_edges; ++i) {
-        edge_t e = g->edges[i];
-        if (e == NULL)
-            continue;
-        if (e->src == id || e->dest == id) {
-            e = __edge_remove(g, i);
-            g_edge_free_alt(e, free_edge_metadata);
-        }
-    }
+    /*  remove every edge out of and into this vertex; __edge_remove takes each
+        one off both endpoints' lists, so take the first until they're empty
+        (a self-loop is in both lists and is removed once) */
+    while (v->num_edges_out > 0)
+        g_edge_free_alt(__edge_remove(g, v->edges[0]->id), free_edge_metadata);
+    while (v->num_edges_in > 0)
+        g_edge_free_alt(__edge_remove(g, v->in_edges[0]->id), free_edge_metadata);
 
     /* remove the vertex from the graph */
     g->verts[id] = NULL;
@@ -448,7 +451,9 @@ static edge_t __edge_add(graph_t g, unsigned int src, unsigned int dest, void* m
     unsigned int id = g->_prev_edge_id;
     if (id >= g->_max_edges && !__graph_edges_grow(g, id))
         return NULL;
-    if (v_src->num_edges_out >= v_src->_max_edges && !__vertex_edges_grow(v_src, v_src->num_edges_out))
+    if (!__edge_list_grow(&v_src->edges, &v_src->_max_edges, v_src->num_edges_out + 1))
+        return NULL;
+    if (!__edge_list_grow(&v_dest->in_edges, &v_dest->_max_in_edges, v_dest->num_edges_in + 1))
         return NULL;
 
     edge_t e = (edge_t)calloc(1, sizeof(Edge));
@@ -463,7 +468,7 @@ static edge_t __edge_add(graph_t g, unsigned int src, unsigned int dest, void* m
     g->_prev_edge_id = id + 1;
     g->edges[id] = e;
     v_src->edges[v_src->num_edges_out++] = e;
-    ++v_dest->num_edges_in;
+    v_dest->in_edges[v_dest->num_edges_in++] = e;
     ++g->num_edges;
     return e;
 }
@@ -475,19 +480,11 @@ static edge_t __edge_remove(graph_t g, unsigned int id) {
     g->edges[id] = NULL;
     --g->num_edges;
 
-    /*  find the correct location in the src and set to NULL
-        but move the last one to fill it's spot */
-    vertex_t v = g->verts[e->src];
-    unsigned int i;
-    for (i = 0; i < v->num_edges_out; ++i) {
-        if (e == v->edges[i]) {
-            v->edges[i] = v->edges[v->num_edges_out - 1];
-            v->edges[v->num_edges_out - 1] = NULL;
-            break;
-        }
-    }
-    --v->num_edges_out;
-    --(g->verts[e->dest])->num_edges_in;
+    /* take it off the source's outgoing and the destination's incoming lists */
+    vertex_t v_src = g->verts[e->src];
+    vertex_t v_dest = g->verts[e->dest];
+    __edge_list_remove(v_src->edges, v_src->num_edges_out--, e);
+    __edge_list_remove(v_dest->in_edges, v_dest->num_edges_in--, e);
     return e;
 }
 
@@ -541,22 +538,35 @@ static bool __graph_edges_grow(graph_t g, unsigned int id) {
     return true;
 }
 
-static bool __vertex_edges_grow(vertex_t v_src, unsigned int outs) {
-    if (outs < v_src->_max_edges)
+/* make room for at least `needed` entries in an edge list (doubling) */
+static bool __edge_list_grow(edge_t** list, unsigned int* max, unsigned int needed) {
+    if (needed <= *max)
         return true;
 
-    unsigned int new_num_edges = v_src->_max_edges == 0 ? 1 : v_src->_max_edges * 2;  /* double */
-    while (new_num_edges <= outs) {
-        new_num_edges *= 2;
-    }
+    unsigned int new_max = *max == 0 ? 16 : *max * 2;  /* 16: some starting point */
+    while (new_max < needed)
+        new_max *= 2;
 
-    edge_t* tmp = (edge_t*)realloc(v_src->edges, new_num_edges * sizeof(edge_t));
+    edge_t* tmp = (edge_t*)realloc(*list, new_max * sizeof(edge_t));
     if (tmp == NULL)
         return false;
     unsigned int i;
-    for (i = v_src->_max_edges; i < new_num_edges; ++i)
+    for (i = *max; i < new_max; ++i)
         tmp[i] = NULL;
-    v_src->_max_edges = new_num_edges;
-    v_src->edges = tmp;
+    *max = new_max;
+    *list = tmp;
     return true;
+}
+
+/*  remove `e` from the first `num` entries of `list`, moving the last entry
+    into its place (order isn't kept) */
+static void __edge_list_remove(edge_t* list, unsigned int num, edge_t e) {
+    unsigned int i;
+    for (i = 0; i < num; ++i) {
+        if (list[i] == e) {
+            list[i] = list[num - 1];
+            list[num - 1] = NULL;
+            return;
+        }
+    }
 }

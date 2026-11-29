@@ -613,6 +613,40 @@ MU_TEST(test_failed_add_does_not_consume_id) {
     mu_assert_int_eq(0, g_edge_id(e));
 }
 
+MU_TEST(test_remove_vertex_in_out_and_self_edges) {
+    /* removal only walks the vertex's own outgoing and incoming lists now */
+    graph_t q = g_init_alt(4);
+    unsigned int i;
+    for (i = 0; i < 4; i++)
+        g_vertex_add(q, NULL);
+    g_edge_add(q, 0, 1, NULL);  /* out of 0 */
+    g_edge_add(q, 0, 2, NULL);  /* out of 0 */
+    g_edge_add(q, 2, 0, NULL);  /* into 0 */
+    g_edge_add(q, 3, 0, NULL);  /* into 0 */
+    g_edge_add(q, 0, 0, NULL);  /* self-loop: in both of 0's lists */
+    g_edge_add(q, 1, 2, NULL);  /* unrelated */
+    g_edge_add(q, 3, 1, NULL);  /* unrelated */
+    mu_assert_int_eq(7, g_num_edges(q));
+
+    vertex_t v = g_vertex_remove_alt(q, 0, false);
+    mu_assert_not_null(v);
+    mu_assert_int_eq(2, g_num_edges(q));
+    mu_assert_int_eq(1, __graph_consistent(q));
+    mu_assert_int_eq(1, g_vertex_num_edges_out(g_vertex_get(q, 1)));  /* 1 -> 2 */
+    mu_assert_int_eq(1, g_vertex_num_edges_in(g_vertex_get(q, 1)));   /* 3 -> 1 */
+    mu_assert_int_eq(1, g_vertex_num_edges_in(g_vertex_get(q, 2)));   /* 1 -> 2 */
+    mu_assert_int_eq(0, g_vertex_num_edges_out(g_vertex_get(q, 2)));
+    mu_assert_int_eq(1, g_vertex_num_edges_out(g_vertex_get(q, 3)));  /* 3 -> 1 */
+    g_vertex_free_alt(v, false);
+
+    /* removing the rest leaves an empty graph */
+    for (i = 1; i < 4; i++)
+        g_vertex_free_alt(g_vertex_remove_alt(q, i, false), false);
+    mu_assert_int_eq(0, g_num_edges(q));
+    mu_assert_int_eq(0, g_num_vertices(q));
+    g_free_alt(q, false);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -666,6 +700,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_parallel_vertex_adds_with_growth);
     MU_RUN_TEST(test_parallel_edge_adds_with_growth);
     MU_RUN_TEST(test_failed_add_does_not_consume_id);
+    MU_RUN_TEST(test_remove_vertex_in_out_and_self_edges);
 }
 
 

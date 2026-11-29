@@ -29,9 +29,9 @@ int main(void) {
     bench_sink += size;
     free(res);
 
-    /* each removal scans every edge slot in the graph: O(E) per vertex */
+    /* each removal walks only that vertex's own incoming and outgoing edges */
     unsigned int to_remove = 2000;
-    BENCH("g_vertex_remove (scans all edges)", to_remove,
+    BENCH("g_vertex_remove", to_remove,
           for (i = 0; i < to_remove; ++i) {
               vertex_t v = g_vertex_remove_alt(g, i, false);
               g_vertex_free_alt(v, false);
