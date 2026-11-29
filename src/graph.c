@@ -59,7 +59,6 @@ typedef struct __edge_node{
 } Edge;
 
 /* private functions */
-static void __traverse_depth_first(graph_t g, unsigned int* res, char* bitarray, unsigned int* size);
 static bool __graph_vertices_grow(graph_t g, unsigned int id);
 static bool __graph_edges_grow(graph_t g, unsigned int id);
 static bool __edge_list_grow(edge_t** list, unsigned int* max, unsigned int needed);
@@ -352,39 +351,64 @@ unsigned int* g_breadth_first_traverse(graph_t g, vertex_t v, unsigned int* size
 }
 
 
+/* one level of the depth-first search: a vertex and the next edge to try */
+typedef struct {
+    unsigned int vertex;
+    unsigned int next_edge;
+} __dfs_frame;
+
 unsigned int* g_depth_first_traverse(graph_t g, vertex_t v, unsigned int* size) {
     *size = 0;
-    unsigned int* ret = (unsigned int*)calloc(g_num_vertices(g), sizeof(unsigned int));
+    unsigned int num_verts = g_num_vertices(g);
+    unsigned int* ret = (unsigned int*)calloc(num_verts, sizeof(unsigned int));
     char* bitarray = (char*)calloc(CEILING(g_vertices_inserted(g), 8), sizeof(char));
-    if (ret == NULL || bitarray == NULL) {
+    /*  an explicit stack instead of recursion, so long paths can't overflow
+        the call stack; every frame is a different visited vertex, so it
+        never needs more than num_verts entries */
+    __dfs_frame* stack = (__dfs_frame*)malloc(num_verts * sizeof(__dfs_frame));
+    if (ret == NULL || bitarray == NULL || stack == NULL) {
         free(ret);
         free(bitarray);
+        free(stack);
         return NULL;
     }
+
     unsigned int id = g_vertex_id(v);
     SET_BIT(bitarray, id);
-    ret[0] = id;
-    *size = *size + 1;
-    __traverse_depth_first(g, ret, bitarray, size);
+    ret[(*size)++] = id;
+    stack[0].vertex = id;
+    stack[0].next_edge = 0;
+    unsigned int depth = 1;
+
+    /*  same visiting order as the recursive version: take the current
+        vertex's next unvisited neighbor and descend into it; when a vertex
+        has no edges left, go back up and continue with its parent */
+    while (depth > 0) {
+        __dfs_frame* frame = &stack[depth - 1];
+        vertex_t cur = g_vertex_get(g, frame->vertex);
+        bool descended = false;
+        while (frame->next_edge < g_vertex_num_edges_out(cur)) {
+            edge_t e = g_vertex_edge(cur, frame->next_edge++);
+            if (e == NULL)
+                continue;
+            id = g_edge_dest(e);
+            if (CHECK_BIT(bitarray, id) != 0)
+                continue;  /* already visited */
+            SET_BIT(bitarray, id);
+            ret[(*size)++] = id;
+            stack[depth].vertex = id;
+            stack[depth].next_edge = 0;
+            ++depth;
+            descended = true;
+            break;
+        }
+        if (!descended)
+            --depth;
+    }
+
+    free(stack);
     free(bitarray);
     return ret;
-}
-
-
-static void __traverse_depth_first(graph_t g, unsigned int* res, char* bitarray, unsigned int* size) {
-    vertex_t v = g_vertex_get(g, res[*size - 1]);
-    // cppcheck-suppress variableScope
-    edge_t e;
-    unsigned int i, id;
-    g_iterate_edges(v, e, i) {
-        id = g_edge_dest(e);
-        if (CHECK_BIT(bitarray, id) != 0)
-            continue;  /* already visited */
-        SET_BIT(bitarray, id);
-        res[*size] = id;
-        *size = *size + 1;
-        __traverse_depth_first(g, res, bitarray, size);
-    }
 }
 
 /* the unlocked implementations; callers hold the graph lock (see top) */

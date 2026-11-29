@@ -647,6 +647,75 @@ MU_TEST(test_remove_vertex_in_out_and_self_edges) {
     g_free_alt(q, false);
 }
 
+/* the previous, recursive depth-first traversal, as a reference */
+static void __dfs_reference_visit(graph_t q, unsigned int id, unsigned int* res, char* seen, unsigned int* size) {
+    vertex_t v = g_vertex_get(q, id);
+    unsigned int i;
+    edge_t e;
+    g_iterate_edges(v, e, i) {
+        unsigned int dest = g_edge_dest(e);
+        if (seen[dest])
+            continue;
+        seen[dest] = 1;
+        res[(*size)++] = dest;
+        __dfs_reference_visit(q, dest, res, seen, size);
+    }
+}
+
+MU_TEST(test_depth_first_matches_recursive_order) {
+    /* the traversal is iterative now; the visiting order must not change */
+    unsigned int sizes[] = {1, 2, 10, 200, 1500};
+    unsigned int seed = 12345, k;
+    for (k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+        unsigned int n = sizes[k], i;
+        graph_t q = g_init_alt(4);
+        for (i = 0; i < n; i++)
+            g_vertex_add(q, NULL);
+        for (i = 0; i < n * 3; i++) {  /* random edges, incl. self-loops and duplicates */
+            seed = seed * 1103515245u + 12345u;
+            unsigned int src = (seed >> 8) % n;
+            seed = seed * 1103515245u + 12345u;
+            g_edge_add(q, src, (seed >> 8) % n, NULL);
+        }
+        unsigned int start;
+        for (start = 0; start < n; start += (n / 4) + 1) {
+            unsigned int got_size = 0, want_size = 1;
+            unsigned int* got = g_depth_first_traverse(q, g_vertex_get(q, start), &got_size);
+            unsigned int* want = (unsigned int*)calloc(n, sizeof(unsigned int));
+            char* seen = (char*)calloc(n, 1);
+            want[0] = start;
+            seen[start] = 1;
+            __dfs_reference_visit(q, start, want, seen, &want_size);
+            int same = got_size == want_size;
+            for (i = 0; same && i < got_size; i++)
+                same = got[i] == want[i];
+            free(got);
+            free(want);
+            free(seen);
+            mu_assert(same, "depth-first order differs from the recursive version");
+        }
+        g_free_alt(q, false);
+    }
+}
+
+MU_TEST(test_depth_first_long_chain) {
+    /* the recursive version overflowed the call stack on long paths
+       (~100k-150k vertices with an 8 MB stack, sooner under sanitizers) */
+    unsigned int n = 200000, i, size = 0;
+    graph_t q = g_init_alt(n);
+    for (i = 0; i < n; i++)
+        g_vertex_add(q, NULL);
+    for (i = 0; i + 1 < n; i++)
+        g_edge_add(q, i, i + 1, NULL);
+    unsigned int* res = g_depth_first_traverse(q, g_vertex_get(q, 0), &size);
+    mu_assert_not_null(res);
+    mu_assert_int_eq(n, size);
+    mu_assert_int_eq(0, res[0]);
+    mu_assert_int_eq(n - 1, res[n - 1]);
+    free(res);
+    g_free_alt(q, false);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -701,6 +770,8 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_parallel_edge_adds_with_growth);
     MU_RUN_TEST(test_failed_add_does_not_consume_id);
     MU_RUN_TEST(test_remove_vertex_in_out_and_self_edges);
+    MU_RUN_TEST(test_depth_first_matches_recursive_order);
+    MU_RUN_TEST(test_depth_first_long_chain);
 }
 
 
