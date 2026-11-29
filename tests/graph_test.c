@@ -519,6 +519,15 @@ MU_TEST(test_many_out_edges) {
     mu_assert_int_eq(40, g_vertex_num_edges_in(g_vertex_get(g, 1)));
 }
 
+MU_TEST(test_free_null) {
+    g_free(NULL);  /* like free(NULL), a no-op */
+    g_free_alt(NULL, true);
+    g_vertex_free(NULL);
+    g_vertex_free_alt(NULL, false);
+    g_edge_free(NULL);
+    mu_check(1);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -566,6 +575,7 @@ MU_TEST_SUITE(test_suite) {
     /* Traversals */
     MU_RUN_TEST(test_g_breadth_first_traverse);
     MU_RUN_TEST(test_g_depth_first_traverse);
+    MU_RUN_TEST(test_free_null);
 }
 
 

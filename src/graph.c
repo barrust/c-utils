@@ -101,6 +101,8 @@ void g_free(graph_t g) {
 }
 
 void g_free_alt(graph_t g, bool free_metadata) {
+    if (g == NULL)
+        return;
     unsigned int i;
     for (i = 0; i < g->_max_edges; ++i) {
         edge_t e = g->edges[i];
@@ -339,6 +341,8 @@ void g_vertex_free(vertex_t v) {
 }
 
 void g_vertex_free_alt(vertex_t v, bool free_metadata) {
+    if (v == NULL)
+        return;
     v->id = 0;
     v->num_edges_in = 0;
     v->num_edges_out = 0;
