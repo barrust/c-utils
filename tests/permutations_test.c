@@ -1,3 +1,4 @@
+#include <stdint.h>
 
 
 #include "../src/minunit.h"
@@ -149,6 +150,47 @@ MU_TEST(test_null_alphabet) {
     mu_assert_null(perm_init(3, NULL));
 }
 
+MU_TEST(test_add_sub_match_repeated_inc_dec) {
+    /* perm_add / perm_sub do the arithmetic directly now; they must land
+       exactly where repeated perm_inc / perm_dec would, including wrapping
+       (perm_add) and stopping at the first permutation (perm_sub) */
+    size_t steps[] = {0, 1, 2, 26, 27, 728, 729, 730, 1000, 2500};
+    size_t k, i;
+    for (k = 0; k < sizeof(steps) / sizeof(steps[0]); k++) {
+        permutations_t a = perm_init(6, "ACG");   /* 3^6 = 729 permutations */
+        permutations_t b = perm_init(6, "ACG");
+        perm_add(a, steps[k]);
+        for (i = 0; i < steps[k]; i++)
+            perm_inc(b);
+        mu_assert_string_eq(perm_to_string(b), perm_to_string(a));
+
+        perm_add(a, 500);  /* somewhere in the middle */
+        perm_add(b, 500);
+        perm_sub(a, steps[k]);
+        for (i = 0; i < steps[k]; i++)
+            perm_dec(b);
+        mu_assert_string_eq(perm_to_string(b), perm_to_string(a));
+        perm_free(a);
+        perm_free(b);
+    }
+}
+
+MU_TEST(test_add_sub_huge) {
+    permutations_t q = perm_init(4, "AT");   /* 2^4 = 16 permutations */
+    perm_add(q, SIZE_MAX);                   /* SIZE_MAX mod 16 == 15 */
+    mu_assert_string_eq("TTTT", perm_to_string(q));
+    perm_sub(q, SIZE_MAX);                   /* far past the first: stops there */
+    mu_assert_string_eq("AAAA", perm_to_string(q));
+    perm_free(q);
+
+    /* would take ages one step at a time */
+    q = perm_init(32, "ACGT");
+    perm_add(q, (size_t)1000000000000ULL);
+    perm_sub(q, (size_t)999999999999ULL);
+    mu_assert_string_eq("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC", perm_to_string(q));
+    perm_free(q);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -174,6 +216,8 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_zero_length_input);
     MU_RUN_TEST(test_empty_alphabet);
     MU_RUN_TEST(test_null_alphabet);
+    MU_RUN_TEST(test_add_sub_match_repeated_inc_dec);
+    MU_RUN_TEST(test_add_sub_huge);
 }
 
 
