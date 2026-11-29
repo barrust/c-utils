@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <wchar.h>
 #include <stdlib.h>
 #include "../src/minunit.h"
 #include "../src/stringlib.h"
@@ -677,6 +678,49 @@ MU_TEST(test_split_no_tokens) {
     s_free_array_of_strings(res, num);
 }
 
+MU_TEST(test_non_ascii_bytes) {
+    /* bytes >= 0x80 are negative as plain char; the ctype functions must get
+       them as unsigned char and leave them alone */
+    char* str = s_duplicate("  h\xC3\xA9llo   w\xC3\xB6rld \xFF ");
+    s_trim(str);
+    mu_assert_string_eq("h\xC3\xA9llo   w\xC3\xB6rld \xFF", str);
+    s_single_space(str);
+    mu_assert_string_eq("h\xC3\xA9llo w\xC3\xB6rld \xFF", str);
+    s_toupper(str);
+    mu_assert_string_eq("H\xC3\xA9LLO W\xC3\xB6RLD \xFF", str);
+    s_tolower(str);
+    mu_assert_string_eq("h\xC3\xA9llo w\xC3\xB6rld \xFF", str);
+    s_standardize_whitespace(str, '_');
+    mu_assert_string_eq("h\xC3\xA9llo_w\xC3\xB6rld_\xFF", str);
+    free(str);
+}
+
+MU_TEST(test_find_null_char) {
+    /* the terminator is not an occurrence; these used to search past it */
+    char* str = s_duplicate("a,b,c");
+    mu_assert_int_eq(0, s_find_cnt(str, '\0'));
+    mu_assert_int_eq(-1, s_find_alt(str, '\0', 1));
+    int num = -1;
+    char** res = s_split_string_c(str, '\0', &num);
+    mu_assert_int_eq(1, num);
+    mu_assert_string_eq("a,b,c", res[0]);
+    s_free_array_of_strings(res, num);
+    free(str);
+}
+
+MU_TEST(test_snprintf_format_error) {
+    /* a wide string that can't be converted in the C locale makes vsnprintf
+       return a negative value on most platforms; s_snprintf must return NULL
+       rather than treat it as a length */
+    const wchar_t wide[] = {0x00E9, 0x4E2D, 0};
+    if (snprintf(NULL, 0, "%ls", wide) < 0) {
+        mu_assert_null(s_snprintf("%ls", wide));
+    }
+    char* res = s_snprintf("%s-%d", "ok", 1);
+    mu_assert_string_eq("ok-1", res);
+    free(res);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -763,6 +807,9 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_empty_substring_does_not_hang);
     MU_RUN_TEST(test_extract_substring_huge_length);
     MU_RUN_TEST(test_split_no_tokens);
+    MU_RUN_TEST(test_non_ascii_bytes);
+    MU_RUN_TEST(test_find_null_char);
+    MU_RUN_TEST(test_snprintf_format_error);
 }
 
 

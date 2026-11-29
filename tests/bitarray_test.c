@@ -205,6 +205,11 @@ MU_TEST(test_number_bits_set) {
 }
 
 
+MU_TEST(test_free_null) {
+    ba_free(NULL);  /* like free(NULL), a no-op */
+    mu_check(1);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -220,6 +225,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_print_array);
     MU_RUN_TEST(test_toggle_bit);
     MU_RUN_TEST(test_number_bits_set);
+    MU_RUN_TEST(test_free_null);
 }
 
 

@@ -171,7 +171,7 @@ static int op_list_many(void* p) {
 
     dir_t d = d_init(c->scratch);
     if (d != NULL) {
-        bad |= d_num_items(d) != 0 && !(__many_listing_ok(d_list_dir(d), d_num_items(d)) && d_num_files(d) == MANY_ENTRIES);
+        bad |= !(__many_listing_ok(d_list_dir(d), d_num_items(d)) && d_num_files(d) == MANY_ENTRIES);
         d_free(d);
     }
     return bad;
@@ -187,8 +187,8 @@ static int op_dir(void* p) {
     dir_t d = d_init(fixture_dir);
     if (d == NULL)
         return 0;
-    /* d_init may fail to list (an empty listing); a listing must be complete */
-    int bad = d_num_items(d) != 0 && !__dir_listing_ok(d);
+    /* d_init returns NULL if it can't list the directory */
+    int bad = !__dir_listing_ok(d);
     int before = d_num_items(d);
     if (d_update_list(d) == FS_SUCCESS)
         bad |= !__dir_listing_ok(d);

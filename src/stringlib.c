@@ -56,13 +56,13 @@ size_t s_trim(char* s) {
     size_t res = 0, j = 0, length = strlen(s);
 
     /* remove trailing spaces */
-    while (length > 0 && isspace(s[length - 1]) != 0) {
+    while (length > 0 && isspace((unsigned char)s[length - 1]) != 0) {
         s[--length] = '\0';
         ++res;
     }
 
     /* count the number of leading spaces */
-    while (isspace(s[j]) != 0) ++j;
+    while (isspace((unsigned char)s[j]) != 0) ++j;
 
     /* set our return value */
     res += j;
@@ -82,7 +82,7 @@ char* s_standardize_whitespace(char* s, const char c) {
 
     size_t i = 0;
     while (s[i] != '\0') {
-        if (isspace(s[i]))
+        if (isspace((unsigned char)s[i]))
             s[i] = c;
         ++i;
     }
@@ -98,16 +98,22 @@ char* s_snprintf(const char* fmt, ...) {
 
     va_start(args, fmt);
 
-    size_t len = vsnprintf(NULL, 0, fmt, args);
+    int len = vsnprintf(NULL, 0, fmt, args);
     va_end(args);
+    if (len < 0)
+        return NULL;  /* formatting error (e.g. an unconvertible wide string) */
 
-    char* buf = (char*)malloc((len + 1) * sizeof(char));
+    char* buf = (char*)malloc(((size_t)len + 1) * sizeof(char));
     if (buf == NULL)
         return NULL; /* must be an error state */
 
     va_start(args, fmt);
-    vsnprintf(buf, len + 1, fmt, args);
+    int res = vsnprintf(buf, (size_t)len + 1, fmt, args);
     va_end(args);
+    if (res < 0) {
+        free(buf);
+        return NULL;
+    }
 
     return buf;
 }
@@ -163,7 +169,7 @@ char* s_toupper(char* s) {
 
     size_t i;
     for (i = 0; s[i] != '\0'; ++i)
-        s[i] = toupper(s[i]);
+        s[i] = (char)toupper((unsigned char)s[i]);
     return s;
 }
 
@@ -174,7 +180,7 @@ char* s_tolower(char* s) {
 
     size_t i;
     for (i = 0; s[i] != '\0'; ++i)
-        s[i] = tolower(s[i]);
+        s[i] = (char)tolower((unsigned char)s[i]);
     return s;
 }
 
@@ -204,6 +210,8 @@ int s_find_reverse(const char* s, const char c) {
 int s_find_cnt(const char* s, const char c) {
     if (s == NULL)
         return -1;
+    if (c == '\0')
+        return 0;  /* the terminator is not an occurrence (and searching past it reads out of bounds) */
 
     int res = 0;
     const char* loc = strchr((char*)s, c);
@@ -216,8 +224,8 @@ int s_find_cnt(const char* s, const char c) {
 
 
 int s_find_alt(const char*s, const char c, int idx) {
-    if (s == NULL)
-        return -1;
+    if (s == NULL || c == '\0')
+        return -1;  /* the terminator is not an occurrence (and searching past it reads out of bounds) */
 
     int i = 0;
     const char* loc = strchr((char*)s, c);
@@ -492,7 +500,8 @@ char** s_split_string_c(const char* s, const char c, int* num) {
 
     const char* loc = s;
     int cnt = 0;
-    int len = s_find(loc, c);
+    /* '\0' never splits (it would also walk past the end of the string) */
+    int len = c == '\0' ? -1 : s_find(loc, c);
 
     while (len != -1) {
         if (len == 0) {
@@ -619,7 +628,7 @@ char* s_single_space(char* s) {
 
     int i = 0, j = 0, found = 0;
     while (s[j] != '\0') {
-        int space = isspace(s[j]);
+        int space = isspace((unsigned char)s[j]);
         if (space != 0 && found > 0) {
             ++found;
             ++j;

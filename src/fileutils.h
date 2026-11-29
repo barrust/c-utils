@@ -25,6 +25,8 @@
 *******************************************************************************/
 
 #include <stdbool.h>
+#include <stddef.h>     /* size_t */
+#include <sys/types.h>  /* mode_t */
 
 #ifdef __cplusplus
 extern "C" {
@@ -189,7 +191,8 @@ int fs_rmdir_alt(const char* path, bool recursive);
     by reference int that, on completion, will identify how many records are
     returned. If error, items will be set to 0
     Returns:
-        NULL if error or if path is not a directory
+        NULL if error (including a directory that cannot be read) or if path is
+        not a directory
 */
 char** fs_list_dir(const char* path, int* items);
 
@@ -201,7 +204,7 @@ char** fs_list_dir(const char* path, int* items);
     Returns:
         dir_t   - Allocated memory with all members set except for reading the
                   directory into memory
-        NULL    - If path is invalid or is not a directory
+        NULL    - If path is invalid, is not a directory, or cannot be read
 */
 dir_t d_init(const char* path);
 

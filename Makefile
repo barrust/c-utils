@@ -106,6 +106,12 @@ bench:
 	$(CC) $(STD) $(BENCHFLAGS) $(BENCHDIR)/fileutils_bench.c $(SRCDIR)/fileutils.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/bench_fileutils
 	@ for b in stringlib lists queue_stack bitarray graph permutations fileutils; do $(CURDIR)/$(DISTDIR)/bench_$$b || exit 1; done
 
+# Every public header must compile on its own (include what it uses)
+check-headers:
+	@ for h in $(SRCDIR)/*.h; do \
+		$(CC) $(STD) $(CCFLAGS) $(COMPFLAGS) -Wno-unused-function -Wno-unused-variable -fsyntax-only -x c $$h || exit 1; \
+	done; echo "all headers compile on their own"
+
 runtests:
 	@ if [ -f "$(CURDIR)/$(DISTDIR)/fileutils" ]; then $(CURDIR)/$(DISTDIR)/fileutils; fi
 	@ if [ -f "$(CURDIR)/$(DISTDIR)/bitarray" ]; then $(CURDIR)/$(DISTDIR)/bitarray; fi

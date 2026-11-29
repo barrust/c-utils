@@ -5,7 +5,6 @@
 *******************************************************************************/
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdlib.h>
 #include <stdbool.h>
 #include "llist.h"
 
@@ -30,6 +29,8 @@ void ll_free(llist_t l) {
 }
 
 void ll_free_alt(llist_t l, bool free_data) {
+    if (l == NULL)
+        return;
     ll_node* n = l->head;
     while (n != NULL) {
         if (free_data == true)

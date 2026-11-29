@@ -21,6 +21,8 @@
 ***
 *******************************************************************************/
 
+#include <stddef.h>     /* size_t */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -52,7 +54,9 @@ char* s_standardize_whitespace(char* s, const char c);
 
 /*  Format the provided string into a new, allocated memory location ensuring
     that the resulting memory is large enough for the data to be held
-    NOTE: It is up to the caller to free the resulting memory! */
+    NOTE: It is up to the caller to free the resulting memory!
+    NOTE: Returns NULL if the memory cannot be allocated or the formatting
+          fails (e.g. a wide string that cannot be converted) */
 char* s_snprintf(const char* fmt, ...);
 
 /*  Remove all occurances of the unwanted characters in unwanted */
@@ -125,7 +129,8 @@ char* s_extract_substring_c(const char* s, const char c, size_t length);
     "to the end") */
 char* s_extract_substring(const char* s, size_t start, size_t length);
 
-/*  Split the provided string by the delimiter `c`; does not keep empty strings */
+/*  Split the provided string by the delimiter `c`; does not keep empty strings
+    NOTE: A '\0' delimiter does not split; the whole string is returned */
 char** s_split_string_c(const char* s, const char c, int* num);
 
 /*  Split the provided string by the delimiter `sub`; does not keep empty strings
@@ -144,14 +149,16 @@ char* s_single_space(char* s);
 /*  Count the number of occurances of the delimiter;
     NOTE: This will be >= the size of the split out strings due to the split
           strings functions not keeping blank lines; i.e., \n\n
-    NOTE: An empty `sub` never matches (s_find_cnt_str returns 0) */
+    NOTE: An empty `sub` never matches (s_find_cnt_str returns 0), and a
+          '\0' `c` is not counted (s_find_cnt returns 0) */
 int s_find_cnt(const char* s, const char c);
 int s_find_cnt_str(const char* s, const char* sub);
 int s_find_cnt_any(const char* s, const char* s2);
 
 /*  Find the index of the `idx` delimiter; returns -1 if not found
     NOTE: idx is 1 based (i.e., use 1 for the first instance, 2 for the second)
-    NOTE: An empty `sub` never matches (s_find_alt_str returns -1) */
+    NOTE: An empty `sub` never matches (s_find_alt_str returns -1), and a
+          '\0' `c` is never found (s_find_alt returns -1) */
 int s_find_alt(const char*s, const char c, int idx);
 int s_find_alt_str(const char*s, const char* sub, int idx);
 int s_find_alt_any(const char*s, const char* s2, int idx);

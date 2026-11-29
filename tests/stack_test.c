@@ -102,6 +102,12 @@ MU_TEST(test_coexists_with_llist) {
     mu_assert_int_eq(2, *(int*)ln.data);
 }
 
+MU_TEST(test_free_null) {
+    stk_free(NULL);  /* like free(NULL), a no-op */
+    stk_free_alt(NULL, true);
+    mu_check(1);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -113,6 +119,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_simple_pops);
     MU_RUN_TEST(test_stack_free);
     MU_RUN_TEST(test_coexists_with_llist);
+    MU_RUN_TEST(test_free_null);
 }
 
 

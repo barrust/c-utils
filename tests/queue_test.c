@@ -113,6 +113,12 @@ MU_TEST(test_coexists_with_dllist) {
     mu_assert_int_eq(2, *(int*)dn.data);
 }
 
+MU_TEST(test_free_null) {
+    q_free(NULL);  /* like free(NULL), a no-op */
+    q_free_alt(NULL, true);
+    mu_check(1);
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -124,6 +130,7 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_simple_pops);
     MU_RUN_TEST(test_queue_free);
     MU_RUN_TEST(test_coexists_with_dllist);
+    MU_RUN_TEST(test_free_null);
 }
 
 

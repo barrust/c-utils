@@ -29,6 +29,8 @@ void stk_free(stack_list_t stk) {
 }
 
 void stk_free_alt(stack_list_t stk, bool free_data) {
+    if (stk == NULL)
+        return;
     stack_node* n = stk->head;
     while (n != NULL) {
         if (free_data == true)

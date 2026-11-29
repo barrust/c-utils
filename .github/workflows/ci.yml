@@ -19,6 +19,8 @@ jobs:
         make test CC=${{ matrix.compiler }}
     - name: Run Unittests
       run: make runtests
+    - name: Check headers are self-contained
+      run: make check-headers CC=${{ matrix.compiler }}
 
   sanitizers:
     runs-on: ubuntu-latest
