@@ -29,8 +29,8 @@
 
 #include <stdlib.h>
 #include <stdio.h>
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
-    #include <Windows.h>
+#if defined(_WIN32)  /* defined by every Windows compiler, 32- and 64-bit */
+    #include <windows.h>
     #include <stdint.h>    /* portable: uint64_t   MSVC: __int64 */
 #else
     #include <sys/time.h>  /* *nix based timing; doesn't support windows */
@@ -77,7 +77,7 @@ char* format_time_diff(Timing *t);
 /* Force a time difference calculation */
 void calc_difference(Timing *t); /* only necessary, very occasionally */
 
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
+#if defined(_WIN32)  /* defined by every Windows compiler, 32- and 64-bit */
 #ifndef _TIMEVAL_DEFINED
 struct timeval {
     long tv_sec;
@@ -168,7 +168,7 @@ static long long timeval_diff(struct timeval *difference, struct timeval *end_ti
 /*******************************************************************************
 ***	Define a gettimeofday function for windows machines
 *******************************************************************************/
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
+#if defined(_WIN32)  /* defined by every Windows compiler, 32- and 64-bit */
 /*
     NOTE: this ignores the timezone information since we don't need it
 */
