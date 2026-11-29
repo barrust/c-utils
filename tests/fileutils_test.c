@@ -2,7 +2,8 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <stdbool.h>
-#include <unistd.h>   /*symlink*/
+#include <unistd.h>   /*symlink, access*/
+#include <sys/stat.h> /*S_IRWXU*/
 #include "../src/minunit.h"
 #include "../src/fileutils.h"
 
@@ -684,6 +685,7 @@ void cleanup_test_directory(void) {
         "test-rec",
         "empty-dir",
         "long-dir",
+        "unreadable-dir",
         NULL
     };
 
@@ -962,6 +964,71 @@ MU_TEST(test_dir_t_long_path) {
     free(base);
 }
 
+MU_TEST(test_identify_trailing_separators) {
+    char* dir = __str_snprintf("%s%clvl2%c", test_dir, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(dir));
+    free(dir);
+    dir = __str_snprintf("%s%clvl2%c%c%c", test_dir, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path(dir));
+    free(dir);
+    char* missing = __str_snprintf("%s%cno-such-dir%c", test_dir, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    mu_assert_int_eq(FS_NO_EXISTS, fs_identify_path(missing));
+    free(missing);
+#if !(defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64))
+    mu_assert_int_eq(FS_DIRECTORY, fs_identify_path("/"));
+#endif
+}
+
+MU_TEST(test_is_symlink_unusable_path) {
+    /* lstat fails (ENOTDIR / ENOENT); this used to read an uninitialised stat */
+    char* path = __str_snprintf("%s%ctest.txt%cnot-a-dir", test_dir, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    mu_assert_int_eq(FS_FAILURE, fs_is_symlink(path));
+    free(path);
+    path = __str_snprintf("%s%cno-such-file", test_dir, FS_PATH_SEPARATOR);
+    mu_assert_int_eq(FS_FAILURE, fs_is_symlink(path));
+    free(path);
+}
+
+MU_TEST(test_touch_in_missing_dir) {
+    char* path = __str_snprintf("%s%cno-such-dir%cfile.txt", test_dir, FS_PATH_SEPARATOR, FS_PATH_SEPARATOR);
+    mu_assert_int_eq(FS_FAILURE, fs_touch(path));
+    mu_assert_int_eq(FS_NO_EXISTS, fs_identify_path(path));
+    free(path);
+}
+
+MU_TEST(test_unreadable_dir) {
+#if !(defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64))
+    /* a directory that can't be read is an error, not an empty listing */
+    char* path = __str_snprintf("%s%cunreadable-dir", test_dir, FS_PATH_SEPARATOR);
+    fs_mkdir(path, false);
+    char* inside = __str_snprintf("%s%cfile.txt", path, FS_PATH_SEPARATOR);
+    fs_touch(inside);
+    fs_set_permissions(path, 0);
+    bool enforced = access(path, R_OK) != 0;  /* false when running as root */
+    int items = -1;
+    char** listing = fs_list_dir(path, &items);
+    dir_t d = d_init(path);
+    /* restore and clean up before asserting, so a failure leaves nothing behind */
+    fs_set_permissions(path, S_IRWXU);
+    fs_rmdir_alt(path, true);
+    free(inside);
+    free(path);
+    if (enforced) {
+        mu_assert_null(listing);
+        mu_assert_int_eq(0, items);
+        mu_assert_null(d);
+    }
+    /* only reached if the checks were skipped or passed */
+    if (listing != NULL) {
+        int i;
+        for (i = 0; i < items; ++i)
+            free(listing[i]);
+        free(listing);
+    }
+    d_free(d);
+#endif
+}
+
 /*******************************************************************************
 *    Test Suite Setup
 *******************************************************************************/
@@ -1053,6 +1120,10 @@ MU_TEST_SUITE(test_suite) {
     MU_RUN_TEST(test_file_t_init_null);
     MU_RUN_TEST(test_dir_t_empty_dir);
     MU_RUN_TEST(test_dir_t_long_path);
+    MU_RUN_TEST(test_identify_trailing_separators);
+    MU_RUN_TEST(test_is_symlink_unusable_path);
+    MU_RUN_TEST(test_touch_in_missing_dir);
+    MU_RUN_TEST(test_unreadable_dir);
 }
 
 

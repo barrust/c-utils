@@ -118,20 +118,31 @@ int fs_identify_path(const char* path) {
     if (path == NULL)
         return FS_NOT_VALID;
 
-    /* Handle trailing path separators by stat'ing a copy without them; only
-       allocate when there is one, so an ordinary path can't fail with ENOMEM */
-    char* clean_path = NULL;
+    /* Handle trailing path separators by stat'ing a copy without them. Use a
+       stack buffer so this can't fail for lack of memory; only paths longer
+       than it need a heap copy. */
+    char buf[4096];
+    char* heap_path = NULL;
+    const char* check = path;
     size_t len = strlen(path);
     if (len > 1 && path[len - 1] == FS_PATH_SEPARATOR) {
-        clean_path = __clean_path(path);
-        if (clean_path == NULL)
-            return FS_NOT_VALID;
+        if (len < sizeof(buf)) {
+            memcpy(buf, path, len + 1);
+            while (len > 1 && buf[len - 1] == FS_PATH_SEPARATOR)
+                buf[--len] = '\0';
+            check = buf;
+        } else {
+            heap_path = __clean_path(path);
+            if (heap_path == NULL)
+                return FS_NOT_VALID;
+            check = heap_path;
+        }
     }
 
     errno = 0;
     struct stat stats;
-    int res = stat(clean_path != NULL ? clean_path : path, &stats);
-    free(clean_path);
+    int res = stat(check, &stats);
+    free(heap_path);
     if (res == -1) {
         if (errno == ENOENT)
             return FS_NO_EXISTS;
@@ -143,19 +154,18 @@ int fs_identify_path(const char* path) {
     if (S_ISREG(stats.st_mode) != 0)
         return FS_FILE;
     return FS_NOT_VALID;
-}int fs_is_symlink(const char* path) {
+}
+
+int fs_is_symlink(const char* path) {
     if (path == NULL)
         return FS_FAILURE;
 
 #if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
     return __windows_is_symlink(path);
 #else
-    errno = 0;
     struct stat stats;
-    if (lstat(path, &stats) == -1) {
-        if (errno == ENOENT)
-            return FS_FAILURE;
-    }
+    if (lstat(path, &stats) == -1)
+        return FS_FAILURE;  /* doesn't exist or can't be checked: not a (usable) symlink */
     if (S_ISLNK(stats.st_mode) != 0)
         return FS_SUCCESS;
     return FS_FAILURE;
@@ -314,10 +324,8 @@ int fs_touch_alt(const char* path, mode_t mode) {
         return FS_NOT_VALID;
 
     int pfd;
-    if ((pfd = open(path, O_CREAT, mode)) == -1) {
-        close(pfd);
+    if ((pfd = open(path, O_CREAT, mode)) == -1)
         return FS_FAILURE;
-    }
     close(pfd);
 
     if (fs_identify_path(path) == FS_FILE) {
@@ -726,7 +734,10 @@ dir_t d_init(const char* path) {
     d->subfiles = NULL;
     d->subfiles_fullpath = NULL;
 
-    d_update_list(d);
+    if (d_update_list(d) != FS_SUCCESS) {  /* can't be read, or out of memory */
+        d_free(d);
+        return NULL;
+    }
     return d;
 }
 
@@ -944,7 +955,9 @@ static char** __fs_list_dir(const char* path, int* elms) {
 
     hFind = FindFirstFile(search_path, &findFileData);
     int el_num = 0;
-    if (hFind != INVALID_HANDLE_VALUE) {
+    if (hFind == INVALID_HANDLE_VALUE) {
+        failed = true;  /* even an empty directory lists "." */
+    } else {
         do {
             /* need to skip "." and ".." */
             int item_len = strlen(findFileData.cFileName);
@@ -975,7 +988,9 @@ static char** __fs_list_dir(const char* path, int* elms) {
     DIR *d;
     d = opendir(path);
     int el_num = 0;
-    if (d) {
+    if (d == NULL) {
+        failed = true;  /* can't be read: an error, not an empty listing */
+    } else {
         const struct dirent *dir;
         while ((dir = readdir(d)) != NULL) {
             /* need to skip "." and ".." */
