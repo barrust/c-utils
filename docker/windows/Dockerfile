@@ -22,10 +22,6 @@ RUN apt-get update \
         wine64 \
     && rm -rf /var/lib/apt/lists/*
 
-# minunit.h includes <Windows.h>; MinGW ships it lowercase, which only matters
-# on a case-sensitive filesystem.
-RUN ln -s windows.h /usr/x86_64-w64-mingw32/include/Windows.h
-
 # Create the Wine prefix once at build time instead of on every run.
 # Call the 64-bit loader directly: the /usr/bin/wine wrapper wants the 32-bit
 # loader, which is not installed (and cannot run under amd64-only emulation).
