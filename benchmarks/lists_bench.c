@@ -10,7 +10,7 @@ static void bench_llist_append(size_t n) {
     llist_t l = ll_init();
     size_t i;
     char name[64];
-    snprintf(name, sizeof(name), "ll_append (no tail pointer)");
+    snprintf(name, sizeof(name), "ll_append");
     BENCH(name, n, for (i = 0; i < n; ++i) ll_append(l, &value));
     bench_sink += ll_num_elements(l);
     ll_free(l);

@@ -118,26 +118,25 @@ char* s_snprintf(const char* fmt, ...) {
     return buf;
 }
 
+/* mark each byte in `chars` in a 256-entry table */
+static void __byte_table(const char* chars, unsigned char table[256]) {
+    memset(table, 0, 256);
+    const unsigned char* c;
+    for (c = (const unsigned char*)chars; *c != '\0'; ++c)
+        table[*c] = 1;
+}
+
 char* s_remove_unwanted_chars(char* s, const char* unwanted) {
     if (s == NULL || unwanted == NULL)
         return s;
 
-    size_t i = 0, j = 0, unwanted_len = strlen(unwanted);
-    while (s[j] != '\0') {
-        int changes = 0;
-        size_t q;
-        for (q = 0; q < unwanted_len; ++q) {
-            if (s[j] == unwanted[q]) {
-                changes = 1;
-                break;
-            }
-        }
+    unsigned char drop[256];
+    __byte_table(unwanted, drop);
 
-        if (changes == 0) {
-            s[i] = s[j];
-            ++i;
-        }
-        ++j;
+    size_t i = 0, j;
+    for (j = 0; s[j] != '\0'; ++j) {
+        if (!drop[(unsigned char)s[j]])
+            s[i++] = s[j];
     }
     s[i] = '\0';
     return s;
@@ -148,16 +147,13 @@ char* s_replace_unwanted_chars(char* s, const char* unwanted, const char c) {
     if (s == NULL || unwanted == NULL)
         return s;
 
-    size_t i = 0, unwanted_len = strlen(unwanted);
-    while (s[i] != '\0') {
-        size_t q;
-        for (q = 0; q < unwanted_len; ++q) {
-            if (s[i] == unwanted[q]) {
-                s[i] = c;
-                break;
-            }
-        }
-        ++i;
+    unsigned char replace[256];
+    __byte_table(unwanted, replace);
+
+    size_t i;
+    for (i = 0; s[i] != '\0'; ++i) {
+        if (replace[(unsigned char)s[i]])
+            s[i] = c;
     }
     return s;
 }
@@ -429,15 +425,20 @@ int s_cmp_alt(const char* s1, const char* s2, int casesensitive) {
     }
 
     /* compare character by character; this cannot fail, so it must not
-       allocate (it used to lowercase copies of both strings) */
+       allocate. Identical bytes need no tolower() call, which is the common
+       case and the expensive part. */
     const unsigned char* p1 = (const unsigned char*)s1;
     const unsigned char* p2 = (const unsigned char*)s2;
-    int diff;
-    while ((diff = tolower(*p1) - tolower(*p2)) == 0 && *p1 != '\0') {
-        ++p1;
-        ++p2;
+    for (;; ++p1, ++p2) {
+        if (*p1 == *p2) {
+            if (*p1 == '\0')
+                return 0;
+            continue;
+        }
+        int diff = tolower(*p1) - tolower(*p2);
+        if (diff != 0)
+            return diff;
     }
-    return diff;
 }
 
 
@@ -475,6 +476,18 @@ char* s_extract_substring_c(const char* s, const char c, size_t length) {
 }
 
 
+/*  allocated copy of the `len` characters at `s` (the split functions know
+    each token's length; s_extract_substring would strlen() the rest of the
+    string for every token, making splitting quadratic) */
+static char* __copy_token(const char* s, size_t len) {
+    char* token = (char*)malloc(len + 1);
+    if (token == NULL)
+        return NULL;
+    memcpy(token, s, len);
+    token[len] = '\0';
+    return token;
+}
+
 /* store `token` as the next split result; on allocation failure (NULL
    token) free everything collected so far and return 0 */
 static int __split_store(char** results, int* cnt, char* token) {
@@ -508,7 +521,7 @@ char** s_split_string_c(const char* s, const char c, int* num) {
             len = s_find(++loc, c);
             continue;
         }
-        if (!__split_store(results, &cnt, s_extract_substring(loc, 0, len)))
+        if (!__split_store(results, &cnt, __copy_token(loc, (size_t)len)))
             return NULL;
         loc += len + 1;
         len = s_find(loc, c);
@@ -551,7 +564,7 @@ char** s_split_string_str(const char* s, const char* sub, int* num) {
             len = s_find_str(loc, sub);
             continue;
         }
-        if (!__split_store(results, &cnt, s_extract_substring(loc, 0, len)))
+        if (!__split_store(results, &cnt, __copy_token(loc, (size_t)len)))
             return NULL;
         loc += len + sub_len;
         len = s_find_str(loc, sub);
@@ -595,7 +608,7 @@ char** s_split_string_any(const char* s, const char* s2, int* num) {
             len = s_find_any(++loc, find);
             continue;
         }
-        if (!__split_store(results, &cnt, s_extract_substring(loc, 0, len)))
+        if (!__split_store(results, &cnt, __copy_token(loc, (size_t)len)))
             return NULL;
         loc += len + 1;
         len = s_find_any(loc, find);

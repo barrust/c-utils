@@ -86,54 +86,79 @@ size_t perm_input_size(permutations_t p) {
 }
 
 void perm_inc(permutations_t p) {
-    perm_add(p, 1);
+    if (p->input_len == 0 || p->alphabet_len == 0)
+        return;
+    /* single step: increment with carry (cheaper than perm_add's division) */
+    size_t pos = p->input_len;
+    while (pos > 0) {
+        --pos;
+        if (++p->cur_perm[pos] < p->alphabet_len)
+            break;
+        p->cur_perm[pos] = 0;  /* carry; wraps to all zeros past the end */
+    }
+    __update_current_str(p, pos);
 }
 
 void perm_add(permutations_t p, size_t num) {
     if (p->input_len == 0 || p->alphabet_len == 0)
         return;
 
-    size_t i, min_pos = p->input_len;  /* left-most position that changed */
-    for (i = 0; i < num; ++i) {
-        size_t pos = p->input_len;
-        while (pos > 0) {
-            --pos;
-            if (++p->cur_perm[pos] < p->alphabet_len)
-                break;
-            p->cur_perm[pos] = 0;  /* carry; wraps to all zeros past the end */
-        }
-        if (pos < min_pos)
-            min_pos = pos;
+    /*  add `num` in base alphabet_len, right-most position first: the work is
+        proportional to input_len, not num. A carry out of the left-most
+        position is dropped, which wraps around like repeated perm_inc. The
+        arithmetic can't overflow even for num == SIZE_MAX. */
+    size_t base = p->alphabet_len, carry = num, pos = p->input_len, min_pos = p->input_len;
+    while (carry > 0 && pos > 0) {
+        --pos;
+        size_t sum = (size_t)p->cur_perm[pos] + carry % base;  /* < 2 * base */
+        p->cur_perm[pos] = (unsigned short)(sum % base);
+        carry = carry / base + sum / base;
+        min_pos = pos;
     }
     __update_current_str(p, min_pos);
 }
 
 void perm_dec(permutations_t p) {
-    perm_sub(p, 1);
+    if (p->input_len == 0 || p->alphabet_len == 0)
+        return;
+    /* single step: find the right-most non-zero position; if none, this is
+       the first permutation and it doesn't go any lower */
+    size_t pos = p->input_len;
+    while (pos > 0 && p->cur_perm[pos - 1] == 0)
+        --pos;
+    if (pos == 0)
+        return;
+    --pos;
+    --p->cur_perm[pos];
+    size_t j;
+    for (j = pos + 1; j < p->input_len; ++j)
+        p->cur_perm[j] = p->alphabet_len - 1;  /* borrow */
+    __update_current_str(p, pos);
 }
 
 void perm_sub(permutations_t p, size_t num) {
     if (p->input_len == 0 || p->alphabet_len == 0)
         return;
 
-    size_t i, min_pos = p->input_len;  /* left-most position that changed */
-    for (i = 0; i < num; ++i) {
-        /* find the right-most non-zero position; if none, we are at the
-           first permutation and do not go any lower */
-        size_t pos = p->input_len;
-        while (pos > 0 && p->cur_perm[pos - 1] == 0)
-            --pos;
-        if (pos == 0)
-            break;
+    /*  subtract `num` in base alphabet_len (work proportional to input_len,
+        not num). Going below the first permutation stops there, like
+        repeated perm_dec. */
+    size_t base = p->alphabet_len, borrow = num, pos = p->input_len, min_pos = p->input_len;
+    while (borrow > 0 && pos > 0) {
         --pos;
-
-        --p->cur_perm[pos];
-        size_t j;
-        for (j = pos + 1; j < p->input_len; ++j)
-            p->cur_perm[j] = p->alphabet_len - 1;  /* borrow */
-
-        if (pos < min_pos)
-            min_pos = pos;
+        size_t digit = p->cur_perm[pos], r = borrow % base;
+        borrow /= base;
+        if (digit >= r) {
+            p->cur_perm[pos] = (unsigned short)(digit - r);
+        } else {
+            p->cur_perm[pos] = (unsigned short)(digit + base - r);
+            ++borrow;
+        }
+        min_pos = pos;
+    }
+    if (borrow > 0) {  /* num was larger than the current position */
+        memset(p->cur_perm, 0, p->input_len * sizeof(unsigned short));
+        min_pos = 0;
     }
     __update_current_str(p, min_pos);
 }
