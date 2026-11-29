@@ -71,8 +71,6 @@ static char*   __str_duplicate(const char* s);
 static char*   __str_extract_substring(const char* s, size_t start, size_t length);
 static int     __str_find_reverse(const char* s, const char c);
 static char**  __str_split_string_any(char* s, const char* s2, size_t* num);
-static int     __str_find_any(const char* s, const char* s2);
-static size_t  __str_find_cnt_any(const char* s, const char* s2);
 static void    __parse_file_info(const char* full_filepath, char** filepath, char** filename);
 static void    __free_double_array(char** arr, size_t num_elms);
 static int     __cmp_str(const void* a, const void* b);
@@ -350,7 +348,7 @@ int fs_rmdir_alt(const char* path, bool recursive) {
 
         int type = fs_identify_path(tmp);
         if (type == FS_FILE)
-            status = fs_remove_file(tmp) == FS_SUCCESS ? FS_SUCCESS : FS_FAILURE;
+            status = remove(tmp) == 0 ? FS_SUCCESS : FS_FAILURE;  /* known to be a file */
         else if (type == FS_DIRECTORY)
             status = fs_rmdir_alt(tmp, recursive) == FS_SUCCESS ? FS_SUCCESS : FS_FAILURE;
         else
@@ -872,60 +870,49 @@ static char* __str_extract_substring(const char* s, size_t start, size_t length)
     return ret;
 }
 
+/*  Split `s` in place on any of the characters in `s2` (NULL: whitespace),
+    dropping empty tokens; returns pointers into `s`. Uses a 256-entry lookup
+    table: one pass to count the tokens (so the array is allocated once, at
+    the exact size) and one to split. */
 static char** __str_split_string_any(char* s, const char* s2, size_t* num) {
-    const char* find;
-    if (s2 == NULL)
-        find = " \n\r\f\v\t";
-    else
-        find = s2;
+    const char* find = s2 == NULL ? " \n\r\f\v\t" : s2;
+    unsigned char sep[256];
+    memset(sep, 0, sizeof(sep));
+    const unsigned char* f;
+    for (f = (const unsigned char*)find; *f != '\0'; ++f)
+        sep[*f] = 1;
 
-    size_t max_size = __str_find_cnt_any(s, find);
-    char** results = (char**)calloc(max_size + 1,  sizeof(char*));
+    /* count the non-empty tokens */
+    size_t cnt = 0;
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p != '\0') {
+        while (*p != '\0' && sep[*p])
+            ++p;
+        if (*p == '\0')
+            break;
+        ++cnt;
+        while (*p != '\0' && !sep[*p])
+            ++p;
+    }
+
+    char** results = (char**)calloc(cnt + 1, sizeof(char*));  /* +1: never a 0-byte allocation */
     if (results == NULL)
         return NULL;
-    char* loc = s;
-    int cnt = 0;
-    int len = __str_find_any(loc, find);
 
-    while (len != -1) {
-        if (len == 0) {
-            loc[0] = '\0';
-            len = __str_find_any(++loc, find);
-            continue;
-        }
-        results[cnt++] = loc;
-        loc += len;
-        loc[0] = '\0';
-        len = __str_find_any(++loc, find);
+    /* split: terminate each token in place and record where it starts */
+    size_t n = 0;
+    char* q = s;
+    while (*q != '\0') {
+        while (*q != '\0' && sep[(unsigned char)*q])
+            *q++ = '\0';
+        if (*q == '\0')
+            break;
+        results[n++] = q;
+        while (*q != '\0' && !sep[(unsigned char)*q])
+            ++q;
     }
-    if (loc[0] != '\0')
-        results[cnt++] = loc;
-    *num = cnt;
-
-    /* realloc to 0 bytes may free `results` and return NULL */
-    if (cnt == 0)
-        return results;
-    char** v = (char**)realloc(results, cnt * sizeof(char*));
-    if (v == NULL)
-        return results;
-    return v;
-}
-
-static int __str_find_any(const char* s, const char* s2) {
-    const char* loc = strpbrk((char*)s, s2);
-    if (loc == NULL)
-        return -1;
-    return loc - s;
-}
-
-static size_t __str_find_cnt_any(const char* s, const char* s2) {
-    size_t res = 0;
-    const char* loc = strpbrk((char*)s, s2);
-    while (loc != NULL) {
-        ++res;
-        loc = strpbrk(loc + 1, s2);
-    }
-    return res;
+    *num = n;
+    return results;
 }
 
 static void __free_double_array(char** arr, size_t num_elms) {
@@ -1176,8 +1163,7 @@ static int __fs_rmdir(const char* path) {
 }
 
 static char** __fs_list_dir(const char* path, int* elms) {
-    int growth_num = 10;
-    int cur_size = growth_num;
+    int cur_size = 16;  /* doubled when full */
     char** paths = (char**)calloc(cur_size, sizeof(char*));
     *elms = 0;
     if (paths == NULL)
@@ -1223,12 +1209,12 @@ static char** __fs_list_dir(const char* path, int* elms) {
             paths[el_num++] = name;
 
             if (el_num == cur_size) {
-                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
+                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size * 2));
                 if (tmp == NULL) {
                     failed = true;
                     break;
                 }
-                cur_size += growth_num;
+                cur_size *= 2;
                 paths = tmp;
             }
         } while (FindNextFileA(hFind, &findFileData) != 0);
@@ -1257,12 +1243,12 @@ static char** __fs_list_dir(const char* path, int* elms) {
             paths[el_num++] = name;
 
             if (el_num == cur_size) {
-                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size + growth_num));
+                char** tmp = (char**)realloc(paths, sizeof(char*) * (cur_size * 2));
                 if (tmp == NULL) {
                     failed = true;
                     break;
                 }
-                cur_size += growth_num;
+                cur_size *= 2;
                 paths = tmp;
             }
         }
