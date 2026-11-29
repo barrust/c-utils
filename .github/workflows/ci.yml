@@ -1,6 +1,6 @@
 name: C/C++ CI
 
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 
 jobs:
   linux:
@@ -128,7 +128,6 @@ jobs:
 
   windows:
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
     strategy:
       matrix:
         os: [windows-latest]
@@ -149,7 +148,6 @@ jobs:
       run: |
         ${{ matrix.compiler }} --version
         make windows-test CC=${{ matrix.compiler }}
-    # - name: Run Windows Tests
-    #   shell: msys2 {0}
-    #   run: |
-    #     make windows-runtests
+    - name: Run Windows Tests
+      shell: msys2 {0}
+      run: make windows-runtests

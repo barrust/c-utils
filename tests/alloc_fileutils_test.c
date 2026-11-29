@@ -10,7 +10,7 @@
     from the tests directory, using the fixtures in tests/tmp */
 
 #define SEP_STR(a, b) a FS_SEP b
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
+#if FS_WINDOWS
     #define FS_SEP "\\"
 #else
     #define FS_SEP "/"

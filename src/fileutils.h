@@ -53,7 +53,15 @@ typedef struct __dir_struct *dir_t;
 #define FS_SUCCESS           0
 #define FS_FAILURE          -1
 
-#if defined(__WIN32__) || defined(_WIN32) || defined(__WIN64__) || defined(_WIN64)
+/*  FS_WINDOWS is 1 when building for Windows (every Windows compiler, 32- or
+    64-bit, defines _WIN32), 0 otherwise */
+#if defined(_WIN32)
+    #define FS_WINDOWS 1
+#else
+    #define FS_WINDOWS 0
+#endif
+
+#if FS_WINDOWS
 #define FS_PATH_SEPARATOR '\\'
 #else
 #define FS_PATH_SEPARATOR '/'
