@@ -41,6 +41,8 @@ To check for memory errors and undefined behavior, build the tests with AddressS
 
 To check how each library handles running out of memory, use `make test-alloc`. It rebuilds each library so its `malloc`/`calloc`/`realloc` calls can be made to fail on demand, then runs every operation in `tests/alloc_*_test.c` once per allocation it makes, failing a different one each time, under the sanitizers. A crash, leak, or inconsistent result on any of those paths fails the run. `strdup`, `strndup`, `reallocarray`, `asprintf` and `vasprintf` are intercepted too; using an allocator that can't be intercepted portably (e.g. `aligned_alloc`) fails the build. Allocations made inside the C library itself (e.g. by `realpath` or `fopen`) are not intercepted. Leak detection requires Linux.
 
+To check graph's OpenMP support for data races, use `make test-tsan CC=clang`. It builds the graph tests with ThreadSanitizer and OpenMP and runs them with 2, 4 and 8 threads; any race fails the run. It needs clang and the LLVM OpenMP runtime (e.g. `libomp-dev` on Ubuntu).
+
 To build and run the Windows tests from macOS or Linux, use `make docker-windows` (requires Docker). It cross-compiles with MinGW-w64 and runs the tests under Wine; use `make docker-windows TESTS="fileutils graph"` to run a subset. Wine is close to, but not the same as, real Windows (e.g., symlink and permission behavior differ).
 
 Benchmarks for each library live in `./benchmarks`; build (with `-O2`) and run them all with `make bench`.

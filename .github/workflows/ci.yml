@@ -50,6 +50,19 @@ jobs:
         OMP_NUM_THREADS: 4
       run: make test-alloc CC=${{ matrix.compiler }}
 
+  # graph's OpenMP tests under ThreadSanitizer (clang + the LLVM OpenMP
+  # runtime). ASan above only catches races that happen to corrupt memory.
+  thread-sanitizer:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install the LLVM OpenMP runtime
+      run: sudo apt-get install -y libomp-dev
+    - name: OpenMP tests under ThreadSanitizer
+      run: |
+        clang --version
+        make test-tsan CC=clang
+
   # Coverage of the out-of-memory paths exercised by `make test-alloc`.
   # Uploaded as a separate report (flag) from its own workspace so its gcov
   # output can't overwrite the regular coverage; Codecov merges the two.
