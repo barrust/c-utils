@@ -1,0 +1,6 @@
+# ThreadSanitizer suppressions for `make test-tsan`: reports from inside the
+# LLVM OpenMP runtime itself (no c-utils code in them). Keep these narrow: a
+# broad pattern like libomp.so would also hide races in the libraries, since
+# every OpenMP worker thread has libomp frames on its stack.
+race:pthread_mutex_init
+race:___kmp_free

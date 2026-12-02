@@ -48,6 +48,21 @@ openmp: all
 sanitize: CCFLAGS += -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
 sanitize: test
 
+# graph's OpenMP tests under ThreadSanitizer: needs clang and the LLVM OpenMP
+# runtime (libomp-dev), whose archer tool lets TSan understand OpenMP. Any data
+# race, at 2, 4 or 8 threads, fails the run. (graph is the only library that
+# uses OpenMP.)
+TSANFLAGS=-g -O1 -fsanitize=thread -fopenmp
+test-tsan:
+	@ mkdir -p $(CURDIR)/$(DISTDIR)
+	$(CC) $(STD) $(TSANFLAGS) $(SRCDIR)/graph.c $(TESTDIR)/graph_test.c $(CCFLAGS) $(COMPFLAGS) -o $(CURDIR)/$(DISTDIR)/graph_tsan
+	for t in 2 4 8; do \
+		echo "OMP_NUM_THREADS=$$t"; \
+		OMP_NUM_THREADS=$$t OMP_TOOL_LIBRARIES=$$($(CC) -print-file-name=libarcher.so) \
+		TSAN_OPTIONS="halt_on_error=1 ignore_noninstrumented_modules=1 suppressions=$(TESTDIR)/tsan.supp" \
+		$(CURDIR)/$(DISTDIR)/graph_tsan || exit 1; \
+	done
+
 # Allocation-failure tests: each library is compiled with
 # tests/alloc_override.h force-included, so its malloc/calloc/realloc calls can
 # be made to fail on demand, then tests/alloc_<lib>_test.c sweeps its
