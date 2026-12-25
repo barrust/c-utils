@@ -20,6 +20,17 @@
  * OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
  * WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
+/*******************************************************************************
+***
+***  Version: 1.0.0
+***  Purpose: Minimal unit testing for C; started from upstream minunit and
+***           changed since (more asserts, C++ and Windows support, larger
+***           failure messages)
+***
+***  Original URL: https://github.com/siu/minunit
+***  New URL: https://github.com/barrust/c-utils
+***
+*******************************************************************************/
 #ifndef MINUNIT_MINUNIT_H
 #define MINUNIT_MINUNIT_H
 

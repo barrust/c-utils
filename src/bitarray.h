@@ -6,7 +6,7 @@
 ***  Author: Tyler Barrus
 ***  email:  barrust@gmail.com
 ***
-***  Version: 0.1.3
+***  Version: 0.1.4
 ***  Purpose: Simple bit array library
 ***
 ***  License: MIT 2019
