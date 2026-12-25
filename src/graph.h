@@ -6,7 +6,7 @@
 ***  Author: Tyler Barrus
 ***  email:  barrust@gmail.com
 ***
-***  Version: 0.2.0
+***  Version: 0.2.1
 ***  Purpose: Directed graph library
 ***
 ***  License: MIT 2020

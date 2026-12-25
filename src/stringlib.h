@@ -6,7 +6,7 @@
 ***  Author: Tyler Barrus
 ***  email:  barrust@gmail.com
 ***
-***  Version: 0.1.1
+***  Version: 0.1.2
 ***  Purpose: Single source of common string functions in C
 ***
 ***  License: MIT 2019

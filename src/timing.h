@@ -6,7 +6,7 @@
 ***  Author: Tyler Barrus
 ***  email:  barrust@gmail.com
 ***
-***  Version: 1.0.4
+***  Version: 1.0.5
 ***  Purpose: Provide a simple format to gather timing information
 ***
 ***  License: MIT 2015
