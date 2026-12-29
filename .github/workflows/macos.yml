@@ -1,0 +1,25 @@
+name: macOS
+
+on: [push, pull_request, workflow_dispatch]
+
+# macOS runs separately from ci.yml: GitHub's hosted macOS runners are
+# sometimes unavailable for long periods, and the job is then cancelled
+# without running. A separate workflow keeps that from marking the main CI
+# run (and its badge) as failed; macOS still reports its own result.
+jobs:
+  macos:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest]
+        compiler: [clang]
+    steps:
+    - uses: actions/checkout@v7
+    - name: Compile Library
+      env:
+        CCFLAGS: "-fsanitize=undefined"
+      run: |
+        ${{ matrix.compiler }} --version
+        make test CC=${{ matrix.compiler }}
+    - name: Run Unittests
+      run: make runtests
